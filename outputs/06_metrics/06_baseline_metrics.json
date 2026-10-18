@@ -1,0 +1,48 @@
+{
+  "metrics": {
+    "Baseline: cell base rate": {
+      "roc_auc": 0.8638874584771243,
+      "pr_auc": 0.15906043190433392,
+      "brier": 0.035644530389008604,
+      "log_loss": 0.13060080549120912,
+      "mean_predicted": 0.0440397109423064,
+      "positive_rate": 0.038134546100920416,
+      "n": 230657,
+      "n_positive": 8796
+    },
+    "Baseline: recent-activity persistence": {
+      "roc_auc": 0.8899190857282852,
+      "pr_auc": 0.2371217609892869,
+      "brier": 0.03166095288902076,
+      "log_loss": 0.11699721752210762,
+      "mean_predicted": 0.039874824509719756,
+      "positive_rate": 0.038134546100920416,
+      "n": 230657,
+      "n_positive": 8796
+    },
+    "Baseline: ETAS (Omori-Utsu)": {
+      "roc_auc": 0.9049044818361797,
+      "pr_auc": 0.32409393638064915,
+      "brier": 0.030495073176884713,
+      "log_loss": 0.11156276164086856,
+      "mean_predicted": 0.03974057844220044,
+      "positive_rate": 0.038134546100920416,
+      "n": 230657,
+      "n_positive": 8796
+    }
+  },
+  "fitted_params": {
+    "Baseline: cell base rate": null,
+    "Baseline: recent-activity persistence": null,
+    "Baseline: ETAS (Omori-Utsu)": {
+      "alpha": 0.2,
+      "p": 1.3,
+      "c_days": 0.05,
+      "beta": 0.23128199929263366,
+      "K": 0.0373338198018647,
+      "neighbor_weight": 0.09054195674875452,
+      "m_trig": 4.0,
+      "train_nll": 0.09768462881184292
+    }
+  }
+}

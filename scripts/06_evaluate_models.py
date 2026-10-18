@@ -24,6 +24,16 @@ Output: ../outputs/06_metrics/06_evaluation_metrics.json
         ../outputs/06_metrics/06_best_model.json
         ../outputs/06_metrics/06_metrics_by_horizon.csv   (per-horizon_day roc_auc/pr_auc/mean predicted risk)
         ../outputs/06_metrics/06_risk_by_horizon.png      (mean predicted risk vs. horizon_day, all 3 models)
+        ../outputs/06_metrics/06_baseline_metrics.json    (reference forecasts, see baselines.py)
+        ../outputs/06_metrics/06_skill_vs_baselines.csv   (each model scored relative to each baseline)
+
+BASELINES: a test ROC-AUC on its own does not show forecasting skill here,
+because knowing which cells are seismically active already ranks rows well.
+So the same test rows are also scored for three reference forecasts fit on
+the train split only (cell base rate, recent-activity persistence, and a
+simplified ETAS/Omori-Utsu model - see scripts/baselines.py), and every
+model is reported relative to them: Brier skill score, information gain
+(log-likelihood) per row and per positive event, and PR-AUC lift.
 """
 
 import argparse
@@ -39,9 +49,11 @@ import pandas as pd
 import seaborn as sns
 from sklearn.calibration import calibration_curve
 from sklearn.metrics import (
-    average_precision_score, brier_score_loss, confusion_matrix, f1_score,
+    average_precision_score, brier_score_loss, confusion_matrix, f1_score, log_loss,
     precision_recall_curve, precision_score, recall_score, roc_auc_score, roc_curve,
 )
+
+import baselines
 
 RANDOM_SEED = 42
 np.random.seed(RANDOM_SEED)
@@ -56,7 +68,9 @@ MODEL_FILES = {
     "AdaBoost + Random Forest": "05_model_adaboost_rf.pkl",
     "XGBoost": "05_model_xgboost.pkl",
 }
-COLORS = {"AdaBoost + Decision Tree": "#4C72B0", "AdaBoost + Random Forest": "#DD8452", "XGBoost": "#55A868"}
+COLORS = {"AdaBoost + Decision Tree": "#4C72B0", "AdaBoost + Random Forest": "#DD8452", "XGBoost": "#55A868",
+          baselines.CellRateBaseline.name: "#8C8C8C", baselines.PersistenceBaseline.name: "#937860",
+          baselines.EtasBaseline.name: "#C44E52"}
 
 
 def chronological_split(df, day_col="day"):
@@ -80,6 +94,9 @@ def main():
     p.add_argument("--features", type=str, default="../outputs/04_features/04_feature_matrix.csv")
     p.add_argument("--models-dir", type=str, default="../outputs/05_models")
     p.add_argument("--outdir", type=str, default="../outputs/06_metrics")
+    p.add_argument("--catalog", type=str, default="../outputs/03_processed/03_cleaned_catalog.csv",
+                   help="Cleaned catalog (stage 03), needed by the ETAS baseline.")
+    p.add_argument("--mag-threshold", type=float, default=4.5)
     args = p.parse_args()
 
     models_dir = Path(args.models_dir)
@@ -142,6 +159,7 @@ def main():
             "recall_at_best_f1": float(recall_score(yte, pred_bestf1, zero_division=0)),
             "f1_at_best_f1_threshold": float(f1_score(yte, pred_bestf1, zero_division=0)),
             "brier_score": float(brier_score_loss(yte, proba)),
+            "log_loss": float(log_loss(yte, np.clip(proba, baselines.EPS, 1 - baselines.EPS))),
             "confusion_matrix_at_0.5": cm.tolist(),  # [[TN, FP], [FN, TP]]
             "n_test": int(len(yte)),
             "n_positive_test": int(yte.sum()),
@@ -152,7 +170,8 @@ def main():
         cal_data[name] = (mean_pred, frac_pos)
 
         print(f"\n{name}: ROC-AUC={metrics['roc_auc']:.4f}  PR-AUC={metrics['pr_auc']:.4f}  "
-              f"F1@0.5={metrics['f1_at_0.5']:.4f}  Brier={metrics['brier_score']:.4f}")
+              f"F1@0.5={metrics['f1_at_0.5']:.4f}  Brier={metrics['brier_score']:.4f}  "
+              f"LogLoss={metrics['log_loss']:.4f}")
         print(f"  Confusion matrix @0.5 [[TN,FP],[FN,TP]]: {cm.tolist()}")
 
         # feature importance
@@ -182,7 +201,7 @@ def main():
             "model": name, "roc_auc": m["roc_auc"], "pr_auc": m["pr_auc"],
             "precision@0.5": m["precision_at_0.5"], "recall@0.5": m["recall_at_0.5"],
             "f1@0.5": m["f1_at_0.5"], "f1@best_thresh": m["f1_at_best_f1_threshold"],
-            "brier_score": m["brier_score"],
+            "brier_score": m["brier_score"], "log_loss": m["log_loss"],
         })
     comp_df = pd.DataFrame(comp_rows).sort_values("roc_auc", ascending=False)
     comp_df.to_csv(outdir / "06_evaluation_metrics.csv", index=False)
@@ -221,6 +240,38 @@ def main():
     print(f"\nBest model: {best_name}")
     print(justification)
 
+    # --- baselines + skill ----------------------------------------------------------
+    print(f"\nFitting baselines on the train split ({len(train):,} rows) - see baselines.py ...")
+    catalog = pd.read_csv(args.catalog, usecols=["time", "latitude", "longitude", "mag"])
+    catalog["time"] = pd.to_datetime(catalog["time"], format="mixed", utc=True)
+    fitted = baselines.fit_all_baselines(train, df, catalog, args.mag_threshold, FORECAST_HORIZON_DAYS)
+    del catalog
+    baseline_metrics, baseline_params = {}, {}
+    for bname, b in fitted.items():
+        bp = b.predict(test)
+        proba_by_model[bname] = bp
+        baseline_metrics[bname] = baselines.probabilistic_metrics(yte, bp)
+        baseline_params[bname] = getattr(b, "params", None)
+        fpr, tpr, _ = roc_curve(yte, bp)
+        precision_arr, recall_arr, _ = precision_recall_curve(yte, bp)
+        roc_data[bname] = (fpr, tpr)
+        pr_data[bname] = (recall_arr, precision_arr)
+        m = baseline_metrics[bname]
+        print(f"  {bname}: ROC-AUC={m['roc_auc']:.4f}  PR-AUC={m['pr_auc']:.4f}  "
+              f"Brier={m['brier']:.4f}  LogLoss={m['log_loss']:.4f}")
+    with open(outdir / "06_baseline_metrics.json", "w", encoding="utf-8") as f:
+        json.dump({"metrics": baseline_metrics, "fitted_params": baseline_params}, f, indent=2)
+
+    skill_rows = []
+    for name in results:
+        mm = baselines.probabilistic_metrics(yte, proba_by_model[name])
+        for bname, bm in baseline_metrics.items():
+            skill_rows.append({"model": name, "reference": bname, **baselines.skill_vs_reference(mm, bm)})
+    skill_df = pd.DataFrame(skill_rows)
+    skill_df.to_csv(outdir / "06_skill_vs_baselines.csv", index=False)
+    print("\n=== Skill relative to baselines (BSS>0 / info gain>0 = better than the reference) ===")
+    print(skill_df.round(4).to_string(index=False))
+
     # --- per-horizon-day breakdown ----------------------------------------------
     # Direct evidence that the multi-horizon target (stage 04) actually fixed
     # the "forecast looks the same at every day-ahead" problem: if it worked,
@@ -239,6 +290,8 @@ def main():
                     "positive_rate": float(y_h.mean()), "mean_predicted_proba": float(p_h.mean()),
                     "roc_auc": float(roc_auc_score(y_h, p_h)) if len(np.unique(y_h)) > 1 else None,
                     "pr_auc": float(average_precision_score(y_h, p_h)) if len(np.unique(y_h)) > 1 else None,
+                    "brier": float(brier_score_loss(y_h, p_h)),
+                    "log_loss": float(log_loss(y_h, np.clip(p_h, baselines.EPS, 1 - baselines.EPS), labels=[0, 1])),
                 }
                 horizon_rows.append(row)
         horizon_df = pd.DataFrame(horizon_rows)
@@ -247,11 +300,14 @@ def main():
         print(horizon_df.to_string(index=False))
 
         fig, ax = plt.subplots(figsize=(7, 5))
-        for name in MODEL_FILES:
+        for name in proba_by_model:
             sub = horizon_df[horizon_df["model"] == name]
             if len(sub):
                 ax.plot(sub["horizon_day"], sub["mean_predicted_proba"], marker="o", label=name,
-                        color=COLORS.get(name))
+                        color=COLORS.get(name), ls="--" if name.startswith("Baseline") else "-")
+        hs = sorted(np.unique(horizon_vals))
+        ax.plot(hs, [yte[horizon_vals == h].mean() for h in hs], marker="x", color="black",
+                label="Actual positive rate")
         ax.set_xlabel("Forecast horizon (days ahead)")
         ax.set_ylabel("Mean predicted P(event by this horizon) — test set")
         ax.set_title("Predicted risk vs. forecast horizon\n(rising, non-flat curve = day-by-day variation works)")
@@ -268,12 +324,14 @@ def main():
     # --- plots ------------------------------------------------------------------
     fig, ax = plt.subplots(figsize=(7, 6))
     for name, (fpr, tpr) in roc_data.items():
-        ax.plot(fpr, tpr, label=f"{name} (AUC={results[name]['roc_auc']:.3f})", color=COLORS.get(name))
+        auc = results[name]["roc_auc"] if name in results else baseline_metrics[name]["roc_auc"]
+        ax.plot(fpr, tpr, label=f"{name} (AUC={auc:.3f})", color=COLORS.get(name),
+                ls="--" if name in baseline_metrics else "-")
     ax.plot([0, 1], [0, 1], linestyle="--", color="grey", label="Chance")
     ax.set_xlabel("False Positive Rate")
     ax.set_ylabel("True Positive Rate")
     ax.set_title("ROC Curves — Test Set")
-    ax.legend(loc="lower right")
+    ax.legend(loc="lower right", fontsize=8)
     fig.tight_layout()
     fig.savefig(outdir / "06_roc_curves.png", dpi=150)
     plt.close(fig)
@@ -281,12 +339,14 @@ def main():
     fig, ax = plt.subplots(figsize=(7, 6))
     base_rate = yte.mean()
     for name, (recall_arr, precision_arr) in pr_data.items():
-        ax.plot(recall_arr, precision_arr, label=f"{name} (AP={results[name]['pr_auc']:.3f})", color=COLORS.get(name))
+        ap = results[name]["pr_auc"] if name in results else baseline_metrics[name]["pr_auc"]
+        ax.plot(recall_arr, precision_arr, label=f"{name} (AP={ap:.3f})", color=COLORS.get(name),
+                ls="--" if name in baseline_metrics else "-")
     ax.axhline(base_rate, linestyle="--", color="grey", label=f"Chance (base rate={base_rate:.3f})")
     ax.set_xlabel("Recall")
     ax.set_ylabel("Precision")
     ax.set_title("Precision-Recall Curves — Test Set")
-    ax.legend(loc="upper right")
+    ax.legend(loc="upper right", fontsize=8)
     fig.tight_layout()
     fig.savefig(outdir / "06_pr_curves.png", dpi=150)
     plt.close(fig)

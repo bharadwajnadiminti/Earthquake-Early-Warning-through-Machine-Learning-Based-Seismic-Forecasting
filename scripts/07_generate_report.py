@@ -12,6 +12,7 @@ Input:  ../outputs/04_features/04_feature_engineering_report.json
         ../outputs/05_models/05_*_best_params.json
         ../outputs/06_metrics/06_evaluation_metrics.json
         ../outputs/06_metrics/06_best_model.json
+        ../outputs/06_metrics/06_baseline_metrics.json, 06_skill_vs_baselines.csv
 Output: ../outputs/07_report/07_final_report.md
 """
 
@@ -54,6 +55,10 @@ def main():
 
     horizon_metrics_path = metrics_dir / "06_metrics_by_horizon.csv"
     horizon_df = pd.read_csv(horizon_metrics_path) if horizon_metrics_path.exists() else None
+    baseline_path = metrics_dir / "06_baseline_metrics.json"
+    baseline_report = load_json(baseline_path) if baseline_path.exists() else None
+    skill_path = metrics_dir / "06_skill_vs_baselines.csv"
+    skill_df = pd.read_csv(skill_path) if skill_path.exists() else None
 
     best_params = {}
     for key, fname in [
@@ -190,6 +195,36 @@ def main():
         lines.append("")
         lines.append("Plot: `outputs/06_metrics/06_risk_by_horizon.png`.\n")
 
+    # --- 4c. Baselines and skill ------------------------------------------------
+    if baseline_report is not None:
+        lines.append("## 4c. Skill Relative to Baselines (Test Set)\n")
+        lines.append(
+            "ROC-AUC alone overstates forecasting skill here: knowing which cells are seismically "
+            "active already ranks rows well. The same test rows are therefore scored for three "
+            "reference forecasts, all fit on the train split only (`scripts/baselines.py`): the "
+            "cell's historical base rate, recent-activity persistence (how recently the cell had an "
+            "M4.5+ event), and a simplified ETAS / Omori-Utsu model - the standard reference model "
+            "in short-term earthquake forecasting.\n")
+        rows = [{"forecast": name, **{k: m[k] for k in ("roc_auc", "pr_auc", "brier", "log_loss", "mean_predicted")}}
+                for name, m in baseline_report["metrics"].items()]
+        for name, m in eval_metrics.items():
+            rows.append({"forecast": name, "roc_auc": m["roc_auc"], "pr_auc": m["pr_auc"],
+                         "brier": m["brier_score"], "log_loss": m.get("log_loss")})
+        lines.append(pd.DataFrame(rows).round(4).to_markdown(index=False))
+        lines.append("")
+        etas = baseline_report["fitted_params"].get("Baseline: ETAS (Omori-Utsu)")
+        if etas:
+            lines.append("ETAS baseline fitted parameters: " + ", ".join(
+                f"{k}={v:.4g}" if isinstance(v, float) else f"{k}={v}" for k, v in etas.items()) + "\n")
+        if skill_df is not None:
+            lines.append(
+                "Skill of each model relative to each reference: Brier skill score (BSS = 1 - "
+                "Brier/Brier_ref, >0 is better than the reference), information gain (difference in "
+                "mean log-likelihood, nats per row and per positive event, >0 is better), and PR-AUC "
+                "lift (ratio).\n")
+            lines.append(skill_df.round(4).to_markdown(index=False))
+            lines.append("")
+
     # --- 5. Best model --------------------------------------------------------
     lines.append("## 5. Best Model\n")
     lines.append(f"**{best_model_report['best_model']}**\n")
@@ -205,6 +240,8 @@ def main():
     lines.append(f"| Best F1 threshold | {bm['best_f1_threshold']:.4f} |")
     lines.append(f"| F1 @ best threshold | {bm['f1_at_best_f1_threshold']:.4f} |")
     lines.append(f"| Brier score (calibration) | {bm['brier_score']:.4f} |")
+    if "log_loss" in bm:
+        lines.append(f"| Log-loss | {bm['log_loss']:.4f} |")
     lines.append(f"| Confusion matrix @ 0.5 [[TN,FP],[FN,TP]] | {bm['confusion_matrix_at_0.5']} |")
     lines.append("")
     lines.append("Plots: `outputs/06_metrics/06_roc_curves.png`, `06_pr_curves.png`, "

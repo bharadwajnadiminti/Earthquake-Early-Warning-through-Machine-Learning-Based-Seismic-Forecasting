@@ -74,11 +74,11 @@ Pipeline: seismic data collection -> preprocessing -> feature extraction -> ML m
 
 ## 4. Model Comparison (Test Set)
 
-| model                    |   roc_auc |   pr_auc |   precision@0.5 |   recall@0.5 |   f1@0.5 |   f1@best_thresh |   brier_score |
-|:-------------------------|----------:|---------:|----------------:|-------------:|---------:|-----------------:|--------------:|
-| XGBoost                  |  0.916443 | 0.388763 |        0.152688 |     0.90075  | 0.261115 |         0.37396  |      0.130036 |
-| AdaBoost + Decision Tree |  0.89695  | 0.248166 |        0.179813 |     0.825716 | 0.295316 |         0.350858 |      0.113315 |
-| AdaBoost + Random Forest |  0.89219  | 0.188364 |        0.149343 |     0.903479 | 0.256318 |         0.316171 |      0.154374 |
+| model                    |   roc_auc |   pr_auc |   precision@0.5 |   recall@0.5 |   f1@0.5 |   f1@best_thresh |   brier_score |   log_loss |
+|:-------------------------|----------:|---------:|----------------:|-------------:|---------:|-----------------:|--------------:|-----------:|
+| XGBoost                  |  0.916443 | 0.388763 |        0.152688 |     0.90075  | 0.261115 |         0.37396  |      0.130036 |   0.381997 |
+| AdaBoost + Decision Tree |  0.89695  | 0.248166 |        0.179813 |     0.825716 | 0.295316 |         0.350858 |      0.113315 |   0.370646 |
+| AdaBoost + Random Forest |  0.89219  | 0.188364 |        0.149343 |     0.903479 | 0.256318 |         0.316171 |      0.154374 |   0.481226 |
 
 Tuning: GridSearchCV, `scoring='roc_auc'`, `TimeSeriesSplit` (n_splits=5, gap~16353 rows) on the train split only.
 
@@ -140,31 +140,81 @@ Tuning: GridSearchCV, `scoring='roc_auc'`, `TimeSeriesSplit` (n_splits=5, gap~16
 
 Direct evidence that the multi-horizon target (Section 1) actually gives day-by-day variation instead of one repeated number: mean predicted P(event by horizon_day) for each model, split out by horizon_day. It should climb monotonically with horizon_day (a longer window gives more chances for an event) and differ visibly between horizon_day=1 and horizon_day=7 — the two things a single-fixed-window model could never do.
 
-| model                    |   horizon_day |     n |   positive_rate |   mean_predicted_proba |   roc_auc |   pr_auc |
-|:-------------------------|--------------:|------:|----------------:|-----------------------:|----------:|---------:|
-| AdaBoost + Decision Tree |             1 | 32951 |          0.0134 |                 0.2192 |    0.8961 |   0.1608 |
-| AdaBoost + Decision Tree |             2 | 32951 |          0.0236 |                 0.2337 |    0.8974 |   0.2012 |
-| AdaBoost + Decision Tree |             3 | 32951 |          0.0322 |                 0.2343 |    0.8962 |   0.2396 |
-| AdaBoost + Decision Tree |             4 | 32951 |          0.0398 |                 0.3083 |    0.8876 |   0.231  |
-| AdaBoost + Decision Tree |             5 | 32951 |          0.0465 |                 0.3097 |    0.8866 |   0.2468 |
-| AdaBoost + Decision Tree |             6 | 32951 |          0.0527 |                 0.3097 |    0.8854 |   0.2679 |
-| AdaBoost + Decision Tree |             7 | 32951 |          0.0588 |                 0.3097 |    0.8845 |   0.2882 |
-| AdaBoost + Random Forest |             1 | 32951 |          0.0134 |                 0.2806 |    0.9001 |   0.097  |
-| AdaBoost + Random Forest |             2 | 32951 |          0.0236 |                 0.2826 |    0.8951 |   0.15   |
-| AdaBoost + Random Forest |             3 | 32951 |          0.0322 |                 0.3087 |    0.8915 |   0.1746 |
-| AdaBoost + Random Forest |             4 | 32951 |          0.0398 |                 0.3345 |    0.8804 |   0.1668 |
-| AdaBoost + Random Forest |             5 | 32951 |          0.0465 |                 0.3345 |    0.88   |   0.1911 |
-| AdaBoost + Random Forest |             6 | 32951 |          0.0527 |                 0.3345 |    0.8803 |   0.2141 |
-| AdaBoost + Random Forest |             7 | 32951 |          0.0588 |                 0.3345 |    0.8809 |   0.2361 |
-| XGBoost                  |             1 | 32951 |          0.0134 |                 0.1606 |    0.9155 |   0.2637 |
-| XGBoost                  |             2 | 32951 |          0.0236 |                 0.2045 |    0.9112 |   0.3235 |
-| XGBoost                  |             3 | 32951 |          0.0322 |                 0.2357 |    0.9079 |   0.353  |
-| XGBoost                  |             4 | 32951 |          0.0398 |                 0.2585 |    0.9072 |   0.3766 |
-| XGBoost                  |             5 | 32951 |          0.0465 |                 0.2757 |    0.905  |   0.3906 |
-| XGBoost                  |             6 | 32951 |          0.0527 |                 0.2895 |    0.9037 |   0.4062 |
-| XGBoost                  |             7 | 32951 |          0.0588 |                 0.2943 |    0.903  |   0.4221 |
+| model                                 |   horizon_day |     n |   positive_rate |   mean_predicted_proba |   roc_auc |   pr_auc |   brier |   log_loss |
+|:--------------------------------------|--------------:|------:|----------------:|-----------------------:|----------:|---------:|--------:|-----------:|
+| AdaBoost + Decision Tree              |             1 | 32951 |          0.0134 |                 0.2192 |    0.8961 |   0.1608 |  0.073  |     0.277  |
+| AdaBoost + Decision Tree              |             2 | 32951 |          0.0236 |                 0.2337 |    0.8974 |   0.2012 |  0.0862 |     0.3057 |
+| AdaBoost + Decision Tree              |             3 | 32951 |          0.0322 |                 0.2343 |    0.8962 |   0.2396 |  0.0855 |     0.304  |
+| AdaBoost + Decision Tree              |             4 | 32951 |          0.0398 |                 0.3083 |    0.8876 |   0.231  |  0.1392 |     0.4304 |
+| AdaBoost + Decision Tree              |             5 | 32951 |          0.0465 |                 0.3097 |    0.8866 |   0.2468 |  0.1385 |     0.4305 |
+| AdaBoost + Decision Tree              |             6 | 32951 |          0.0527 |                 0.3097 |    0.8854 |   0.2679 |  0.1364 |     0.4257 |
+| AdaBoost + Decision Tree              |             7 | 32951 |          0.0588 |                 0.3097 |    0.8845 |   0.2882 |  0.1344 |     0.4211 |
+| AdaBoost + Random Forest              |             1 | 32951 |          0.0134 |                 0.2806 |    0.9001 |   0.097  |  0.1317 |     0.4143 |
+| AdaBoost + Random Forest              |             2 | 32951 |          0.0236 |                 0.2826 |    0.8951 |   0.15   |  0.1294 |     0.4093 |
+| AdaBoost + Random Forest              |             3 | 32951 |          0.0322 |                 0.3087 |    0.8915 |   0.1746 |  0.1501 |     0.4633 |
+| AdaBoost + Random Forest              |             4 | 32951 |          0.0398 |                 0.3345 |    0.8804 |   0.1668 |  0.1725 |     0.5334 |
+| AdaBoost + Random Forest              |             5 | 32951 |          0.0465 |                 0.3345 |    0.88   |   0.1911 |  0.1689 |     0.5244 |
+| AdaBoost + Random Forest              |             6 | 32951 |          0.0527 |                 0.3345 |    0.8803 |   0.2141 |  0.1656 |     0.516  |
+| AdaBoost + Random Forest              |             7 | 32951 |          0.0588 |                 0.3345 |    0.8809 |   0.2361 |  0.1625 |     0.508  |
+| XGBoost                               |             1 | 32951 |          0.0134 |                 0.1606 |    0.9155 |   0.2637 |  0.0692 |     0.2209 |
+| XGBoost                               |             2 | 32951 |          0.0236 |                 0.2045 |    0.9112 |   0.3235 |  0.1019 |     0.2987 |
+| XGBoost                               |             3 | 32951 |          0.0322 |                 0.2357 |    0.9079 |   0.353  |  0.1254 |     0.3609 |
+| XGBoost                               |             4 | 32951 |          0.0398 |                 0.2585 |    0.9072 |   0.3766 |  0.1409 |     0.4062 |
+| XGBoost                               |             5 | 32951 |          0.0465 |                 0.2757 |    0.905  |   0.3906 |  0.1521 |     0.4422 |
+| XGBoost                               |             6 | 32951 |          0.0527 |                 0.2895 |    0.9037 |   0.4062 |  0.1602 |     0.471  |
+| XGBoost                               |             7 | 32951 |          0.0588 |                 0.2943 |    0.903  |   0.4221 |  0.1605 |     0.4741 |
+| Baseline: cell base rate              |             1 | 32951 |          0.0134 |                 0.0156 |    0.8257 |   0.04   |  0.0137 |     0.0642 |
+| Baseline: cell base rate              |             2 | 32951 |          0.0236 |                 0.0271 |    0.8342 |   0.0741 |  0.0238 |     0.0972 |
+| Baseline: cell base rate              |             3 | 32951 |          0.0322 |                 0.0368 |    0.8409 |   0.1062 |  0.0315 |     0.1204 |
+| Baseline: cell base rate              |             4 | 32951 |          0.0398 |                 0.0456 |    0.8455 |   0.1361 |  0.0378 |     0.1383 |
+| Baseline: cell base rate              |             5 | 32951 |          0.0465 |                 0.0536 |    0.8489 |   0.1628 |  0.0431 |     0.1527 |
+| Baseline: cell base rate              |             6 | 32951 |          0.0527 |                 0.0612 |    0.8522 |   0.19   |  0.0477 |     0.1652 |
+| Baseline: cell base rate              |             7 | 32951 |          0.0588 |                 0.0683 |    0.855  |   0.215  |  0.0518 |     0.1762 |
+| Baseline: recent-activity persistence |             1 | 32951 |          0.0134 |                 0.0133 |    0.8875 |   0.0855 |  0.0124 |     0.054  |
+| Baseline: recent-activity persistence |             2 | 32951 |          0.0236 |                 0.0236 |    0.8827 |   0.136  |  0.0209 |     0.0834 |
+| Baseline: recent-activity persistence |             3 | 32951 |          0.0322 |                 0.0327 |    0.8785 |   0.1709 |  0.0277 |     0.1056 |
+| Baseline: recent-activity persistence |             4 | 32951 |          0.0398 |                 0.0411 |    0.8759 |   0.1987 |  0.0334 |     0.1233 |
+| Baseline: recent-activity persistence |             5 | 32951 |          0.0465 |                 0.0489 |    0.8733 |   0.2205 |  0.0382 |     0.1381 |
+| Baseline: recent-activity persistence |             6 | 32951 |          0.0527 |                 0.0563 |    0.8711 |   0.2404 |  0.0425 |     0.1513 |
+| Baseline: recent-activity persistence |             7 | 32951 |          0.0588 |                 0.0633 |    0.8694 |   0.2583 |  0.0465 |     0.1633 |
+| Baseline: ETAS (Omori-Utsu)           |             1 | 32951 |          0.0134 |                 0.0141 |    0.9069 |   0.2528 |  0.0114 |     0.0501 |
+| Baseline: ETAS (Omori-Utsu)           |             2 | 32951 |          0.0236 |                 0.0245 |    0.9015 |   0.2859 |  0.0196 |     0.0783 |
+| Baseline: ETAS (Omori-Utsu)           |             3 | 32951 |          0.0322 |                 0.0333 |    0.8982 |   0.3078 |  0.0263 |     0.0998 |
+| Baseline: ETAS (Omori-Utsu)           |             4 | 32951 |          0.0398 |                 0.0413 |    0.8962 |   0.3231 |  0.032  |     0.1171 |
+| Baseline: ETAS (Omori-Utsu)           |             5 | 32951 |          0.0465 |                 0.0485 |    0.8938 |   0.331  |  0.037  |     0.1322 |
+| Baseline: ETAS (Omori-Utsu)           |             6 | 32951 |          0.0527 |                 0.0552 |    0.892  |   0.3401 |  0.0415 |     0.1457 |
+| Baseline: ETAS (Omori-Utsu)           |             7 | 32951 |          0.0588 |                 0.0614 |    0.8907 |   0.3514 |  0.0456 |     0.1578 |
 
 Plot: `outputs/06_metrics/06_risk_by_horizon.png`.
+
+## 4c. Skill Relative to Baselines (Test Set)
+
+ROC-AUC alone overstates forecasting skill here: knowing which cells are seismically active already ranks rows well. The same test rows are therefore scored for three reference forecasts, all fit on the train split only (`scripts/baselines.py`): the cell's historical base rate, recent-activity persistence (how recently the cell had an M4.5+ event), and a simplified ETAS / Omori-Utsu model - the standard reference model in short-term earthquake forecasting.
+
+| forecast                              |   roc_auc |   pr_auc |   brier |   log_loss |   mean_predicted |
+|:--------------------------------------|----------:|---------:|--------:|-----------:|-----------------:|
+| Baseline: cell base rate              |    0.8639 |   0.1591 |  0.0356 |     0.1306 |           0.044  |
+| Baseline: recent-activity persistence |    0.8899 |   0.2371 |  0.0317 |     0.117  |           0.0399 |
+| Baseline: ETAS (Omori-Utsu)           |    0.9049 |   0.3241 |  0.0305 |     0.1116 |           0.0397 |
+| AdaBoost + Decision Tree              |    0.8969 |   0.2482 |  0.1133 |     0.3706 |         nan      |
+| AdaBoost + Random Forest              |    0.8922 |   0.1884 |  0.1544 |     0.4812 |         nan      |
+| XGBoost                               |    0.9164 |   0.3888 |  0.13   |     0.382  |         nan      |
+
+ETAS baseline fitted parameters: alpha=0.2, p=1.3, c_days=0.05, beta=0.2313, K=0.03733, neighbor_weight=0.09054, m_trig=4, train_nll=0.09768
+
+Skill of each model relative to each reference: Brier skill score (BSS = 1 - Brier/Brier_ref, >0 is better than the reference), information gain (difference in mean log-likelihood, nats per row and per positive event, >0 is better), and PR-AUC lift (ratio).
+
+| model                    | reference                             |   brier_skill_score |   info_gain_per_row |   info_gain_per_event |   pr_auc_lift |   roc_auc_delta |
+|:-------------------------|:--------------------------------------|--------------------:|--------------------:|----------------------:|--------------:|----------------:|
+| AdaBoost + Decision Tree | Baseline: cell base rate              |             -2.179  |             -0.24   |               -6.2947 |        1.5602 |          0.0331 |
+| AdaBoost + Decision Tree | Baseline: recent-activity persistence |             -2.579  |             -0.2536 |               -6.6514 |        1.0466 |          0.007  |
+| AdaBoost + Decision Tree | Baseline: ETAS (Omori-Utsu)           |             -2.7159 |             -0.2591 |               -6.7939 |        0.7657 |         -0.008  |
+| AdaBoost + Random Forest | Baseline: cell base rate              |             -3.3309 |             -0.3506 |               -9.1944 |        1.1842 |          0.0283 |
+| AdaBoost + Random Forest | Baseline: recent-activity persistence |             -3.8758 |             -0.3642 |               -9.5512 |        0.7944 |          0.0023 |
+| AdaBoost + Random Forest | Baseline: ETAS (Omori-Utsu)           |             -4.0623 |             -0.3697 |               -9.6937 |        0.5812 |         -0.0127 |
+| XGBoost                  | Baseline: cell base rate              |             -2.6481 |             -0.2514 |               -6.5923 |        2.4441 |          0.0526 |
+| XGBoost                  | Baseline: recent-activity persistence |             -3.1071 |             -0.265  |               -6.9491 |        1.6395 |          0.0265 |
+| XGBoost                  | Baseline: ETAS (Omori-Utsu)           |             -3.2642 |             -0.2704 |               -7.0916 |        1.1995 |          0.0115 |
 
 ## 5. Best Model
 
@@ -182,6 +232,7 @@ XGBoost selected as best model: highest test-set ROC-AUC (0.9164), the primary t
 | Best F1 threshold | 0.8644 |
 | F1 @ best threshold | 0.3740 |
 | Brier score (calibration) | 0.1300 |
+| Log-loss | 0.3820 |
 | Confusion matrix @ 0.5 [[TN,FP],[FN,TP]] | [[177894, 43967], [873, 7923]] |
 
 Plots: `outputs/06_metrics/06_roc_curves.png`, `06_pr_curves.png`, `06_confusion_matrices.png`, `06_calibration_curves.png`, `06_feature_importance_<model>.png`.
