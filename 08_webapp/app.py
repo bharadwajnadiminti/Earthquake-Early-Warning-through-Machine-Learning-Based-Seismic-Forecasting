@@ -46,13 +46,23 @@ Run locally:
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import pandas as pd
 from flask import Flask, render_template, request
 
 import inference
 
 app = Flask(__name__)
 
-PROB_THRESHOLD = 0.3  # same cutoff the reference app used to decide what to show
+# Which cells go on the map. The reference app's fixed cutoff (p > 0.3) was
+# tuned to UNCALIBRATED scores, which overstated the event rate ~6x; the
+# models' outputs are now calibrated probabilities (stage 05/06), so at
+# horizon 1 no cell comes near 0.3 even when one is clearly elevated.
+# A fixed number cannot fit every horizon anyway - the base rate itself
+# rises ~6x from day 1 to day 7. So a cell is shown when its probability is
+# at least ALERT_PROB_GAIN times the average active cell's probability at the
+# same horizon (a "probability gain" over the average, the usual way
+# earthquake forecasts express elevated risk).
+ALERT_PROB_GAIN = 2.0
 
 # The reference app had its Google Maps API key written into the page source.
 # This repo is public, so the key lives in an untracked local file instead
@@ -68,16 +78,18 @@ def get_earth_quake_estimates(horizon_day):
     `new google.maps.LatLng(lat,lon),` literals, injected raw into
     getPoints()'s array and consumed by google.maps.visualization.HeatmapLayer.
 
-    Same PROB_THRESHOLD cutoff the reference used. What differs is only what
-    sits behind the number: this project's tuned, stage-06-evaluated
-    multi-horizon model rather than a model retrained from scratch on every
-    restart (see inference.py)."""
+    A cell is included when its calibrated probability is at least
+    ALERT_PROB_GAIN x the mean over all active cells at this horizon (see
+    the constant's comment)."""
     day_df, asof_date, horizon_end_date = inference.get_forecast(horizon_day=horizon_day)
 
+    col = f"proba_{inference.BEST_MODEL_KEY}"
+    probs = pd.to_numeric(day_df[col], errors="coerce").dropna()
+    threshold = ALERT_PROB_GAIN * probs.mean() if len(probs) else float("inf")
     lat_lng_string = ''
     for row in day_df.to_dict(orient="records"):
-        p = row.get(f"proba_{inference.BEST_MODEL_KEY}")
-        if p is not None and p > PROB_THRESHOLD:
+        p = row.get(col)
+        if p is not None and p >= threshold:
             lat_lng_string += f"new google.maps.LatLng({row['cell_lat']},{row['cell_lon']}),"
     return lat_lng_string, asof_date, horizon_end_date
 

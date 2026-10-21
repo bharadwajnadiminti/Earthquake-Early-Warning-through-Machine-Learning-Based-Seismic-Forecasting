@@ -51,10 +51,16 @@ Re-running stage 05's full GridSearchCV at every cutoff would cost ~10x the
 main training run (many hours each). Standard practice for a walk-forward
 study is to hold the already-tuned hyperparameters fixed and refit the model
 at each origin, which is what this does: max_depth / learning_rate /
-n_estimators are read from stage 05's own 05_xgboost_best_params.json, and
-only `scale_pos_weight` is recomputed per cutoff (it depends on that slice's
-own class balance). XGBoost only - it is stage 06's best model, and fitting
-all three at 10 cutoffs adds cost without changing what this stage answers.
+n_estimators / scale_pos_weight are read from stage 05's own
+05_xgboost_best_params.json. XGBoost only - it is stage 06's best model, and
+fitting all three at 10 cutoffs adds cost without changing what this stage
+answers.
+
+CALIBRATION (mirrors stage 05): the last CALIB_FRAC of each cutoff's
+training days is held out as a calibration slice, with a
+FORECAST_HORIZON_DAYS purge so no fit-row label overlaps it. The model is
+fit on the earlier rows, scripts/calibration.py's calibrator is fit on the
+held-out slice, and the forecast is the calibrated probability.
 
 Documented consequence: those hyperparameters were selected using the full
 train split, which extends past some cutoffs. That is a mild optimism in
@@ -85,10 +91,13 @@ from sklearn.impute import SimpleImputer
 from sklearn.metrics import average_precision_score, brier_score_loss, roc_auc_score
 from xgboost import XGBClassifier
 
+import calibration
+
 RANDOM_SEED = 42
 FORECAST_HORIZON_DAYS = 7
 MIN_TRAIN_DAYS = 180      # a cutoff needs at least this much history behind it
 TOP_N_CELLS = 10          # "of the N riskiest cells, how many actually had an event"
+CALIB_FRAC = 0.15         # tail of each cutoff's training days held out to fit the calibrator
 
 
 def build_matrices(train_df, fc_df, feature_cols):
@@ -140,8 +149,10 @@ def main():
         xgb_info = json.load(f)
     bp = xgb_info["best_params"]
     n_rounds = xgb_info.get("best_iteration") or 200
+    spw = xgb_info.get("scale_pos_weight", 1.0)
     print(f"Reusing stage 05's tuned hyperparameters: max_depth={bp['max_depth']}, "
-          f"learning_rate={bp['learning_rate']}, n_estimators={n_rounds} (best_iteration)")
+          f"learning_rate={bp['learning_rate']}, n_estimators={n_rounds} (best_iteration), "
+          f"scale_pos_weight={spw}")
 
     feature_cols = [c for c in df.columns if c not in ("day", "target")]
 
@@ -180,10 +191,22 @@ def main():
         assert len(fc_df) > 0, f"no forecast rows at {T.date()}"
 
         ytr = train_df["target"].to_numpy()
-        pos, neg = int(ytr.sum()), int(len(ytr) - ytr.sum())
-        spw = neg / max(pos, 1)
+        pos = int(ytr.sum())
 
-        Xtr, Xfc = build_matrices(train_df, fc_df, feature_cols)
+        # calibration slice = last CALIB_FRAC of training days; fit rows must
+        # have their label window closed before the slice starts (purge)
+        tr_days = np.sort(train_df["day"].unique())
+        calib_start = pd.Timestamp(tr_days[int(len(tr_days) * (1 - CALIB_FRAC))])
+        fit_part = train_df[train_df["day"] + pd.to_timedelta(train_df["horizon_day"], unit="D") <= calib_start
+                            - pd.Timedelta(days=FORECAST_HORIZON_DAYS)]
+        cal_part = train_df[train_df["day"] >= calib_start]
+
+        Xfit, Xfc = build_matrices(fit_part, fc_df, feature_cols)
+        Xcal = cal_part[feature_cols].copy()
+        for c in [c[:-len("_missing")] for c in Xfit.columns if c.endswith("_missing")]:
+            Xcal[f"{c}_missing"] = Xcal[c].isna().astype(int)
+        Xcal[feature_cols] = Xcal[feature_cols].fillna(fit_part[feature_cols].median())
+        Xcal = Xcal[Xfit.columns]
 
         model = XGBClassifier(
             n_estimators=n_rounds, max_depth=bp["max_depth"], learning_rate=bp["learning_rate"],
@@ -191,16 +214,19 @@ def main():
             tree_method="hist", random_state=RANDOM_SEED, scale_pos_weight=spw,
             n_jobs=args.n_jobs,
         )
-        model.fit(Xtr, ytr, verbose=False)
+        model.fit(Xfit, fit_part["target"].to_numpy(), verbose=False)
+        cal = calibration.fit_calibrator(model.predict_proba(Xcal)[:, 1], cal_part["target"].to_numpy(),
+                                         cal_part["horizon_day"].to_numpy(), cal_part["day"].to_numpy())
 
-        proba = model.predict_proba(Xfc)[:, 1]
+        proba = calibration.apply(cal, model.predict_proba(Xfc)[:, 1], fc_df["horizon_day"].to_numpy())
         actual = fc_df["target"].to_numpy()
         out = fc_df[["horizon_day", "cell_lat", "cell_lon"]].copy()
         out["proba"] = proba
         out["actual"] = actual
 
         print(f"\n[{i}/{len(cutoffs)}] cutoff {T.date()}  train_rows={len(train_df):,} "
-              f"(pos {pos:,}, {100*pos/len(train_df):.2f}%)  forecast_rows={len(fc_df):,}")
+              f"(pos {pos:,}, {100*pos/len(train_df):.2f}%)  fit={len(fit_part):,} calib={len(cal_part):,} "
+              f"({cal['method']})  forecast_rows={len(fc_df):,}")
 
         for h in range(1, FORECAST_HORIZON_DAYS + 1):
             s = out[out["horizon_day"] == h]
@@ -267,6 +293,7 @@ def main():
         "cutoffs": [pd.Timestamp(c).date().isoformat() for c in cutoffs],
         "horizon_days": FORECAST_HORIZON_DAYS,
         "hyperparameters_source": "stage 05 05_xgboost_best_params.json (held fixed, refit per cutoff)",
+        "calibration": f"per cutoff, fit on the last {CALIB_FRAC:.0%} of training days (purged)",
         "mean_roc_auc": float(pdt["roc_auc"].mean()), "std_roc_auc": float(pdt["roc_auc"].std()),
         "min_roc_auc": float(pdt["roc_auc"].min()), "max_roc_auc": float(pdt["roc_auc"].max()),
         "mean_pr_auc": float(pdt["pr_auc"].mean()),

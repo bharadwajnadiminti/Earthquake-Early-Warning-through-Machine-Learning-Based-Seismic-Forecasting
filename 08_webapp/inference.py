@@ -44,9 +44,16 @@ scripts/04_feature_engineering.py's `magnitude_exceedance_prob` /
 `magnitude_quantile` and each cell's own b-value) — a most-likely magnitude
 and a "could reach this in a severe scenario" figure, not a point forecast.
 
+Probabilities shown are CALIBRATED: each model's raw score goes through
+the validation-fit calibration map stage 05 wrote
+(05_calibrator_<key>.json, applied with scripts/calibration.py - the same
+code stage 06 scores). Raw boosted-tree scores overstated the real event
+rate several-fold, so showing them as probabilities would mislead.
+
 Input:  ../outputs/03_processed/03_cleaned_catalog.csv (stage 03 output)
         ../outputs/05_models/05_feature_columns.json, 05_imputer.pkl,
-        05_model_{adaboost_dt,adaboost_rf,xgboost}.pkl (stage 05 output)
+        05_model_{adaboost_dt,adaboost_rf,xgboost}.pkl,
+        05_calibrator_{adaboost_dt,adaboost_rf,xgboost}.json (stage 05 output)
         ../outputs/06_metrics/06_evaluation_metrics.json, 06_best_model.json
         (stage 06 output, for the metrics panel)
 """
@@ -80,20 +87,23 @@ FEATURE_DISPLAY_COLS = [
 ]
 
 
-def _load_feature_engineering_module():
-    """Import scripts/04_feature_engineering.py by path (filename starts
-    with a digit, so it can't be `import 04_feature_engineering`).
-    Executing the module only defines functions/constants at this indent
-    level - `main()` is guarded by `if __name__ == "__main__"` and never
-    runs here."""
-    path = SCRIPTS_DIR / "04_feature_engineering.py"
-    spec = importlib.util.spec_from_file_location("stage04_feature_engineering", str(path))
+def _load_script_module(filename, module_name):
+    """Import a scripts/ file by path (04_feature_engineering.py's name
+    starts with a digit, so it can't be a normal `import`). Executing the
+    module only defines functions/constants - any `main()` is guarded by
+    `if __name__ == "__main__"` and never runs here."""
+    spec = importlib.util.spec_from_file_location(module_name, str(SCRIPTS_DIR / filename))
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
 
 
+def _load_feature_engineering_module():
+    return _load_script_module("04_feature_engineering.py", "stage04_feature_engineering")
+
+
 _feat_mod = _load_feature_engineering_module()
+_calibration = _load_script_module("calibration.py", "stage05_calibration")
 FORECAST_HORIZON_DAYS = _feat_mod.FORECAST_HORIZON_DAYS  # max horizon_day (7)
 MAG_THRESHOLD = 4.5
 
@@ -248,13 +258,27 @@ def _load_model_artifacts():
     return feature_cols, base_cols, nan_source_cols, imputer, models
 
 
+def _load_calibrators():
+    """{model key: calibrator dict} for every model with a
+    05_calibrator_<key>.json; a model without one is shown uncalibrated."""
+    cals = {}
+    for key in MODEL_KEYS:
+        path = MODELS_DIR / f"05_calibrator_{key}.json"
+        if path.exists():
+            with open(path, encoding="utf-8") as f:
+                cals[key] = json.load(f)
+    return cals
+
+
 _FEATURE_COLS, _BASE_COLS, _NAN_SOURCE_COLS, _IMPUTER, _MODELS = _load_model_artifacts()
+_CALIBRATORS = _load_calibrators()
 
 
 def _predict_all_models(live_df):
     """Exact same preprocessing as stage 06 (missing-indicator + median
     impute, fit on train only, column order from 05_feature_columns.json),
-    then predict_proba with every loaded model."""
+    then predict_proba with every loaded model, then that model's
+    calibration map (see module docstring)."""
     X = live_df[_BASE_COLS].copy()
     for c in _NAN_SOURCE_COLS:
         X[f"{c}_missing"] = X[c].isna().astype(int)
@@ -263,7 +287,8 @@ def _predict_all_models(live_df):
 
     proba = {}
     for key, model in _MODELS.items():
-        proba[key] = model.predict_proba(X)[:, 1]
+        raw = model.predict_proba(X)[:, 1]
+        proba[key] = _calibration.apply(_CALIBRATORS.get(key), raw, X["horizon_day"].to_numpy())
     return proba
 
 

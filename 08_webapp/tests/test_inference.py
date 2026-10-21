@@ -15,6 +15,7 @@ Design note: two different data sources are used deliberately.
   and no drift from what's actually shipped in outputs/.
 """
 
+import json
 import numpy as np
 import pandas as pd
 import pytest
@@ -84,6 +85,28 @@ def test_load_model_artifacts_skips_missing_model_files(tmp_path, monkeypatch):
     assert isinstance(nan_source_cols, list)
 
 
+def test_check_model_matches_schema_rejects_a_model_from_another_run():
+    class FakeModel:
+        feature_names_in_ = ["horizon_day", "a_feature_the_schema_does_not_declare"]
+    with pytest.raises(RuntimeError, match="different feature set"):
+        inference._check_model_matches_schema("xgboost", FakeModel(), ["horizon_day", "cell_lat"])
+
+
+def test_load_calibrators_skips_models_without_one(tmp_path, monkeypatch):
+    (tmp_path / "05_calibrator_xgboost.json").write_text('{"method": "platt", "coef": [1.0], "intercept": 0.0}')
+    monkeypatch.setattr(inference, "MODELS_DIR", tmp_path)
+    cals = inference._load_calibrators()
+    assert set(cals) == {"xgboost"}
+
+
+def test_predictions_are_calibrated_probabilities():
+    # the live forecast goes through the validation-fit calibration map, so
+    # its average over all cells must sit near the real event rate (a few
+    # percent), not near the ~0.25 the raw class-weighted scores averaged
+    day_df, _, _ = inference.get_forecast(horizon_day=7)
+    assert 0.005 < day_df["proba_xgboost"].astype(float).mean() < 0.15
+
+
 # ---------------------------------------------------------------------------
 # _compute_live_features - fast, synthetic-data branch tests
 # ---------------------------------------------------------------------------
@@ -121,7 +144,11 @@ def test_compute_live_features_real_catalog_matches_warmed_cache():
     # second ~15s read of it.
     assert inference._cache["forecast_df"] is not None
     real_cells = inference._cache["forecast_df"][["cell_lat", "cell_lon"]].drop_duplicates()
-    assert len(real_cells) == 372  # documented active-cell count for this project
+    # Same active-cell count stage 04 reported for the matrix the models were
+    # trained on (was hard-coded as 372, which went stale when the catalog
+    # was refreshed on 2026-09-28 and the count became 375).
+    report = json.loads((inference.ROOT / "outputs/04_features/04_feature_engineering_report.json").read_text())
+    assert len(real_cells) == report["n_active_cells"]
 
 
 # ---------------------------------------------------------------------------

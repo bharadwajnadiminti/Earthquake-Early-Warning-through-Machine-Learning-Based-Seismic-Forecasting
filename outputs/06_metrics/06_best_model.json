@@ -1,64 +1,72 @@
 {
   "best_model": "XGBoost",
-  "justification": "XGBoost selected as best model: highest test-set ROC-AUC (0.9164), the primary tuning metric specified in the project proposal (GridSearchCV scoring='roc_auc'). Runner-up was AdaBoost + Decision Tree (ROC-AUC=0.8969). PR-AUC (more informative than ROC-AUC under the ~3.8% test-set class imbalance) was also checked as a tie-breaker/consistency check: XGBoost=0.3888, AdaBoost + Decision Tree=0.2482, AdaBoost + Random Forest=0.1884.",
+  "justification": "XGBoost selected as best model: highest test-set ROC-AUC (0.9165), the primary tuning metric specified in the project proposal (GridSearchCV scoring='roc_auc'). Runner-up was AdaBoost + Random Forest (ROC-AUC=0.9005). PR-AUC (more informative than ROC-AUC under the ~3.8% test-set class imbalance) was also checked as a tie-breaker/consistency check: XGBoost=0.3887, AdaBoost + Random Forest=0.2087, AdaBoost + Decision Tree=0.2449.",
   "metrics": {
-    "roc_auc": 0.9164426464850264,
-    "pr_auc": 0.3887633445590232,
-    "precision_at_0.5": 0.15268837926382733,
-    "recall_at_0.5": 0.9007503410641201,
-    "f1_at_0.5": 0.26111458985597996,
-    "best_f1_threshold": 0.8643823862075806,
-    "precision_at_best_f1": 0.34645592940948317,
-    "recall_at_best_f1": 0.40620736698499316,
-    "f1_at_best_f1_threshold": 0.373959914176566,
-    "brier_score": 0.13003621995449066,
-    "log_loss": 0.3819967806339264,
+    "roc_auc": 0.9164772702967282,
+    "pr_auc": 0.38870274110881875,
+    "precision_at_0.5": 0.850956696878147,
+    "recall_at_0.5": 0.09606639381537062,
+    "f1_at_0.5": 0.17264276228419656,
+    "best_f1_threshold": 0.21457073264460838,
+    "precision_at_best_f1": 0.35881786058464504,
+    "recall_at_best_f1": 0.380968622100955,
+    "f1_at_best_f1_threshold": 0.3695616211745244,
+    "brier_score": 0.028999364161495393,
+    "log_loss": 0.105631895963315,
     "confusion_matrix_at_0.5": [
       [
-        177894,
-        43967
+        221713,
+        148
       ],
       [
-        873,
-        7923
+        7951,
+        845
       ]
     ],
     "n_test": 230657,
-    "n_positive_test": 8796
+    "n_positive_test": 8796,
+    "calibrator": "platt_h",
+    "uncalibrated": {
+      "roc_auc": 0.9164426464850264,
+      "pr_auc": 0.3887633445590232,
+      "brier": 0.13003622552259966,
+      "log_loss": 0.3819967622206655,
+      "mean_predicted": 0.2455544145225808
+    }
   },
   "comparison_table": [
     {
       "model": "AdaBoost + Decision Tree",
-      "roc_auc": 0.8969499987885149,
-      "pr_auc": 0.24816568549631848,
-      "precision@0.5": 0.17981283422459893,
-      "recall@0.5": 0.8257162346521146,
-      "f1@0.5": 0.2953159307148085,
+      "roc_auc": 0.8983138043310956,
+      "pr_auc": 0.24489843363810793,
+      "precision@0.5": 0.0,
+      "recall@0.5": 0.0,
+      "f1@0.5": 0.0,
       "f1@best_thresh": 0.3508577138733137,
-      "brier_score": 0.11331528453217546,
-      "log_loss": 0.3706457464974258
+      "brier_score": 0.031002144817850734,
+      "log_loss": 0.11324483750255017
     },
     {
       "model": "AdaBoost + Random Forest",
-      "roc_auc": 0.8921904401614373,
-      "pr_auc": 0.18836392892775222,
-      "precision@0.5": 0.14934320560765227,
-      "recall@0.5": 0.9034788540245566,
-      "f1@0.5": 0.2563176313115838,
-      "f1@best_thresh": 0.3161711819707504,
-      "brier_score": 0.15437400668442539,
-      "log_loss": 0.481226370601404
+      "roc_auc": 0.9004696782471203,
+      "pr_auc": 0.20865086329140536,
+      "precision@0.5": 0.0,
+      "recall@0.5": 0.0,
+      "f1@0.5": 0.0,
+      "f1@best_thresh": 0.3213264116961543,
+      "brier_score": 0.031896359661074916,
+      "log_loss": 0.11458504605787101
     },
     {
       "model": "XGBoost",
-      "roc_auc": 0.9164426464850264,
-      "pr_auc": 0.3887633445590232,
-      "precision@0.5": 0.15268837926382733,
-      "recall@0.5": 0.9007503410641201,
-      "f1@0.5": 0.26111458985597996,
-      "f1@best_thresh": 0.373959914176566,
-      "brier_score": 0.13003621995449066,
-      "log_loss": 0.3819967806339264
+      "roc_auc": 0.9164772702967282,
+      "pr_auc": 0.38870274110881875,
+      "precision@0.5": 0.850956696878147,
+      "recall@0.5": 0.09606639381537062,
+      "f1@0.5": 0.17264276228419656,
+      "f1@best_thresh": 0.3695616211745244,
+      "brier_score": 0.028999364161495393,
+      "log_loss": 0.105631895963315
     }
   ]
 }

@@ -12,6 +12,7 @@ pandas==3.0.5
 numpy==2.5.2
 scikit-learn==1.9.1
 xgboost==3.4.1
+scipy==1.18.1          # ETAS baseline fit (scripts/baselines.py)
 matplotlib==3.11.1
 seaborn==0.13.2
 requests==2.34.2

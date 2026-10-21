@@ -6,6 +6,13 @@ Evaluates the three tuned models from stage 05 on the held-out, never-seen
 TEST split (chronologically after train and val, with the same 7-day purge
 gap applied in stage 05), and picks a best model.
 
+Probabilities: each model's raw score is passed through its validation-fit
+calibration map (outputs/05_models/05_calibrator_<name>.json, see
+scripts/calibration.py) and every metric below is computed on the
+CALIBRATED probability. The uncalibrated scores are still scored and saved
+(06_calibration_effect.csv, and an "uncalibrated" entry per model in
+06_evaluation_metrics.json) so the effect of calibration is visible.
+
 For each model: ROC-AUC, PR-AUC (average precision), precision/recall/F1
 (at threshold 0.5, and at the threshold that maximizes F1 on the test set,
 reported separately and clearly labeled), a confusion matrix, and a
@@ -54,6 +61,7 @@ from sklearn.metrics import (
 )
 
 import baselines
+import calibration
 
 RANDOM_SEED = 42
 np.random.seed(RANDOM_SEED)
@@ -125,8 +133,10 @@ def main():
     yte = test["target"].values
 
     results = {}
-    roc_data, pr_data, cal_data = {}, {}, {}
+    roc_data, pr_data, cal_data, raw_cal_data = {}, {}, {}, {}
     proba_by_model = {}
+    calibration_rows = []
+    h_te = test["horizon_day"].to_numpy()
 
     for name, fname in MODEL_FILES.items():
         path = models_dir / fname
@@ -134,8 +144,25 @@ def main():
             print(f"  SKIP {name}: {path} not found")
             continue
         model = joblib.load(path)
-        proba = model.predict_proba(Xte)[:, 1]
+        raw = model.predict_proba(Xte)[:, 1]
+        key = fname[len("05_model_"):-len(".pkl")]
+        cal_path = models_dir / f"05_calibrator_{key}.json"
+        cal = None
+        if cal_path.exists():
+            with open(cal_path, encoding="utf-8") as f:
+                cal = json.load(f)
+        else:
+            print(f"  WARNING {name}: no {cal_path.name}, scoring the UNCALIBRATED output")
+        proba = calibration.apply(cal, raw, h_te)
         proba_by_model[name] = proba
+        raw_metrics = baselines.probabilistic_metrics(yte, raw)
+        cal_metrics = baselines.probabilistic_metrics(yte, proba)
+        calibration_rows.append({"model": name, "calibrator": cal["method"] if cal else "none",
+                                 **{f"raw_{k}": raw_metrics[k] for k in ("roc_auc", "pr_auc", "brier", "log_loss", "mean_predicted")},
+                                 **{f"cal_{k}": cal_metrics[k] for k in ("roc_auc", "pr_auc", "brier", "log_loss", "mean_predicted")},
+                                 "positive_rate": cal_metrics["positive_rate"]})
+        raw_frac, raw_mean = calibration_curve(yte, raw, n_bins=10, strategy="quantile")
+        raw_cal_data[name] = (raw_mean, raw_frac)
         pred_05 = (proba >= 0.5).astype(int)
 
         fpr, tpr, _ = roc_curve(yte, proba)
@@ -163,6 +190,8 @@ def main():
             "confusion_matrix_at_0.5": cm.tolist(),  # [[TN, FP], [FN, TP]]
             "n_test": int(len(yte)),
             "n_positive_test": int(yte.sum()),
+            "calibrator": cal["method"] if cal else None,
+            "uncalibrated": {k: raw_metrics[k] for k in ("roc_auc", "pr_auc", "brier", "log_loss", "mean_predicted")},
         }
         results[name] = metrics
         roc_data[name] = (fpr, tpr)
@@ -193,6 +222,11 @@ def main():
                 plt.close(fig)
         except Exception as e:
             print(f"  (feature importance plot skipped: {e})")
+
+    calib_df = pd.DataFrame(calibration_rows)
+    calib_df.to_csv(outdir / "06_calibration_effect.csv", index=False)
+    print("\n=== Calibration effect (raw score vs validation-fit calibrated probability) ===")
+    print(calib_df.round(4).to_string(index=False))
 
     # --- comparison table -----------------------------------------------------
     comp_rows = []
@@ -365,15 +399,23 @@ def main():
     fig.savefig(outdir / "06_confusion_matrices.png", dpi=150)
     plt.close(fig)
 
-    fig, ax = plt.subplots(figsize=(7, 6))
-    for name, (mean_pred, frac_pos) in cal_data.items():
-        ax.plot(mean_pred, frac_pos, marker="o", label=f"{name} (Brier={results[name]['brier_score']:.4f})",
-                color=COLORS.get(name))
-    ax.plot([0, 1], [0, 1], linestyle="--", color="grey", label="Perfectly calibrated")
-    ax.set_xlabel("Mean predicted probability")
-    ax.set_ylabel("Fraction of positives")
-    ax.set_title("Calibration Curves — Test Set (10 quantile bins)")
-    ax.legend(loc="upper left")
+    fig, axes = plt.subplots(1, 2, figsize=(13, 6))
+    for ax, data, title in ((axes[0], raw_cal_data, "Uncalibrated model output"),
+                            (axes[1], cal_data, "After validation-fit calibration")):
+        for name, (mean_pred, frac_pos) in data.items():
+            if data is cal_data:
+                label = f"{name} (Brier={results[name]['brier_score']:.4f})"
+            else:
+                label = f"{name} (Brier={results[name]['uncalibrated']['brier']:.4f})"
+            ax.plot(mean_pred, frac_pos, marker="o", label=label, color=COLORS.get(name))
+        lim = max(max(m.max() for m, _ in data.values()), max(f.max() for _, f in data.values())) * 1.05
+        ax.plot([0, lim], [0, lim], linestyle="--", color="grey", label="Perfectly calibrated")
+        ax.set_xlim(0, lim)
+        ax.set_ylim(0, lim)
+        ax.set_xlabel("Mean predicted probability")
+        ax.set_ylabel("Fraction of positives")
+        ax.set_title(f"{title} — test set, 10 quantile bins", fontsize=10)
+        ax.legend(loc="upper left", fontsize=8)
     fig.tight_layout()
     fig.savefig(outdir / "06_calibration_curves.png", dpi=150)
     plt.close(fig)

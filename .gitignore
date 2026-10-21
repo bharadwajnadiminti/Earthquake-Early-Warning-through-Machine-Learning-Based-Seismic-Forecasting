@@ -40,6 +40,13 @@ outputs/01_fetch_log.txt
 #   -> regenerate: python scripts/04_feature_engineering.py --mag-threshold 5.0 \
 #        --output ../outputs/experiments/mag5.0/04_feature_matrix.csv ...
 outputs/experiments/*/04_feature_matrix.csv
+# Archived copy of the pre-refresh cleaned catalog, kept so the step-3
+# before/after comparison can be re-run (regenerable from stage 03).
+outputs/experiments/*/03_cleaned_catalog.csv
+
+# 2000-2026 M2.5+ catalog fetched for a long-catalog experiment that was
+# dropped (the project uses 2025-01-01 onward); not used by the pipeline.
+dataset/usgs_catalog_2000_m2.5.csv
 
 # --- secrets ---------------------------------------------------------------
 # Google Maps API key for the stage-08 dashboard. The reference app this UI was

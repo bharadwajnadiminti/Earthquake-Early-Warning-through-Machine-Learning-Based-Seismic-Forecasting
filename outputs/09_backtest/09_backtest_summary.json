@@ -15,13 +15,14 @@
   ],
   "horizon_days": 7,
   "hyperparameters_source": "stage 05 05_xgboost_best_params.json (held fixed, refit per cutoff)",
-  "mean_roc_auc": 0.9313298945502148,
-  "std_roc_auc": 0.029529475309026994,
-  "min_roc_auc": 0.867621516668434,
-  "max_roc_auc": 0.9635950528878399,
-  "mean_pr_auc": 0.478018007542435,
+  "calibration": "per cutoff, fit on the last 15% of training days (purged)",
+  "mean_roc_auc": 0.9306880931591973,
+  "std_roc_auc": 0.026078224906854512,
+  "min_roc_auc": 0.8760608598037889,
+  "max_roc_auc": 0.9588541584153187,
+  "mean_pr_auc": 0.44254083443468833,
   "mean_actual_rate_is_pr_auc_baseline": 0.04841391013962939,
-  "mean_brier": 0.1240164265036583,
+  "mean_brier": 0.03252255017875746,
   "roc_auc_baseline": 0.5,
-  "mean_precision_at_top10": 0.535714285714286
+  "mean_precision_at_top10": 0.5185714285714287
 }

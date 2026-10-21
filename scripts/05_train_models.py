@@ -43,11 +43,21 @@ silent)
   same reported results shape as the other two models' GridSearchCV output),
   with early stopping active inside every fold fit. The deck's max_depth=6,
   eta=0.03 are used as the center of the small grid searched around them.
-- Class imbalance: stage 04 now reports an ~3.7% positive rate averaged
-  across all horizon_day values (was ~5.8% under the old single-7-day-window
-  target; see below). `class_weight='balanced'` is set on the AdaBoost base
-  estimators (DecisionTree/RandomForest); XGBoost uses `scale_pos_weight`
-  computed from the TRAIN split's class ratio only.
+- Class imbalance and calibration: stage 04 reports an ~3.7% positive rate
+  averaged across all horizon_day values. The models counter-weight the
+  positive class (XGBoost scale_pos_weight = neg/pos on the train split,
+  ~27; AdaBoost class_weight='balanced'). Weighting inflates the raw
+  outputs (test mean prediction ~0.25 against a real rate of ~0.04), so
+  every model now gets a calibration map fit on the validation split
+  (scripts/calibration.py, written to 05_calibrator_<name>.json) and only
+  calibrated probabilities are reported or shown on the dashboard.
+  Removing the weighting instead was tested and is WORSE: unweighted
+  XGBoost + calibration scored validation log-loss 0.1094 vs 0.1068 for
+  weighted + calibration, and test PR-AUC 0.330 vs 0.389
+  (outputs/experiments/step2_unweighted_xgboost/). The weighting makes the
+  trees spend capacity on the rare positives; calibration then restores
+  honest probabilities. `--calibrate-only` refits the calibrators for the
+  models already on disk without retraining anything.
 - Multi-horizon target (stage 04 change): each (cell, day) row is now
   repeated once per horizon_day (1..7), with `horizon_day` included as an
   ordinary feature (it's just another column in the input CSV, so no code
@@ -84,6 +94,7 @@ Output: ../outputs/05_models/05_model_<name>.pkl               (fitted model)
         ../outputs/05_models/05_imputer.pkl
         ../outputs/05_models/05_split_summary.json
         ../outputs/05_models/05_feature_columns.json
+        ../outputs/05_models/05_calibrator_<name>.json  (validation-fit calibration map)
 """
 
 import argparse
@@ -103,6 +114,8 @@ from sklearn.model_selection import GridSearchCV, TimeSeriesSplit
 from sklearn.tree import DecisionTreeClassifier
 from xgboost import XGBClassifier
 
+import calibration
+
 RANDOM_SEED = 42
 np.random.seed(RANDOM_SEED)
 
@@ -112,6 +125,8 @@ VAL_FRAC = 0.15             # remainder (~0.15) is test
 CV_N_SPLITS = 5
 
 MODELS_DIR = Path("../outputs/05_models")
+MODEL_FILES = {"adaboost_dt": "05_model_adaboost_dt.pkl", "adaboost_rf": "05_model_adaboost_rf.pkl",
+               "xgboost": "05_model_xgboost.pkl"}
 
 
 def _write_json(path, obj):
@@ -128,6 +143,18 @@ def flush_artifacts(artifacts):
     for path, writer in artifacts:
         writer(path)
         print(f"  wrote {path.name}")
+
+
+def queue_calibrator(artifacts, outdir, key, model, Xval, val):
+    """Fit the validation-split calibration map for one model (see
+    calibration.py) and queue it for writing with the other artifacts."""
+    p_val = model.predict_proba(Xval)[:, 1]
+    cal = calibration.fit_calibrator(p_val, val["target"].to_numpy(), val["horizon_day"].to_numpy(),
+                                     val["day"].to_numpy())
+    sel = cal["selection"]
+    print(f"  {key}: calibrator={sel['chosen']}  validation hold-out log-loss "
+          + ", ".join(f"{m}={v:.4f}" for m, v in sel["holdout_log_loss"].items()))
+    artifacts.append((outdir / f"05_calibrator_{key}.json", lambda p: _write_json(p, cal)))
 
 
 def chronological_split(df, day_col="day"):
@@ -235,6 +262,8 @@ def main():
     p.add_argument("--outdir", type=str, default="../outputs/05_models")
     p.add_argument("--cv-splits", type=int, default=CV_N_SPLITS)
     p.add_argument("--skip", type=str, default="", help="Comma-separated model names to skip, e.g. 'adaboost_rf'")
+    p.add_argument("--calibrate-only", action="store_true",
+                   help="Do not train: refit 05_calibrator_<name>.json for the models already in --outdir.")
     args = p.parse_args()
 
     outdir = Path(args.outdir)
@@ -258,6 +287,17 @@ def main():
     all_feature_cols = list(Xtr.columns)
     print(f"\nFeature columns ({len(all_feature_cols)}): {all_feature_cols}")
     print(f"Columns needing missing-indicator + median imputation: {nan_cols}")
+
+    if args.calibrate_only:
+        artifacts = []
+        print("\n--calibrate-only: fitting calibrators on the validation split for existing models")
+        for key, fname in MODEL_FILES.items():
+            if key in skip or not (outdir / fname).exists():
+                continue
+            model = joblib.load(outdir / fname)
+            queue_calibrator(artifacts, outdir, key, model, Xval[list(model.feature_names_in_)], val)
+        flush_artifacts(artifacts)
+        return
 
     # Every artifact this script produces is QUEUED here and written only
     # once all models have trained (see flush_artifacts at the end). Writing
@@ -311,6 +351,7 @@ def main():
                 "fixed_params": {"learning_rate": 0.6, "algorithm": "SAMME (only option in sklearn>=1.6)"}})))
         artifacts.append((outdir / "05_adaboost_dt_cv_results.csv",
                           lambda p: pd.DataFrame(gs_dt.cv_results_).to_csv(p, index=False)))
+        queue_calibrator(artifacts, outdir, "adaboost_dt", gs_dt.best_estimator_, Xval, val)
 
     # ---------------------------------------------------------------- model 2
     if "adaboost_rf" not in skip:
@@ -331,12 +372,14 @@ def main():
                                  "reason": "see module docstring: compute-budget choice"}})))
         artifacts.append((outdir / "05_adaboost_rf_cv_results.csv",
                           lambda p: pd.DataFrame(gs_rf.cv_results_).to_csv(p, index=False)))
+        queue_calibrator(artifacts, outdir, "adaboost_rf", gs_rf.best_estimator_, Xval, val)
 
     # ---------------------------------------------------------------- model 3
     if "xgboost" not in skip:
+        # Counter-weighted, then calibrated - see module docstring, "Class
+        # imbalance and calibration" (unweighted was tested and is worse).
         pos = int(ytr.sum())
-        neg = int(len(ytr) - pos)
-        scale_pos_weight = neg / max(pos, 1)
+        scale_pos_weight = (len(ytr) - pos) / max(pos, 1)
         fixed = dict(
             objective="binary:logistic", booster="gbtree", eval_metric="auc",
             tree_method="hist", early_stopping_rounds=50, random_state=RANDOM_SEED,
@@ -355,8 +398,15 @@ def main():
                 "scale_pos_weight": scale_pos_weight})))
         artifacts.append((outdir / "05_xgboost_cv_results.csv",
                           lambda p: pd.DataFrame(results_xgb).to_csv(p, index=False)))
+        queue_calibrator(artifacts, outdir, "xgboost", model_xgb, Xval, val)
 
-    artifacts.append((outdir / "05_training_timings.json", lambda p: _write_json(p, timings)))
+    # Merge with the previous run's timings so a --skip run keeps the
+    # skipped models' recorded training time (e.g. AdaBoost+DT's ~52 h).
+    timings_path = outdir / "05_training_timings.json"
+    if timings_path.exists():
+        with open(timings_path, encoding="utf-8") as f:
+            timings = {**json.load(f), **timings}
+    artifacts.append((timings_path, lambda p: _write_json(p, timings)))
     flush_artifacts(artifacts)
     print(f"\nAll done. Timings (seconds): {timings}")
 

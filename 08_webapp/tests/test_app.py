@@ -20,15 +20,19 @@ import inference
 WEBAPP_DIR = Path(__file__).resolve().parent.parent
 
 
-def test_prob_threshold_matches_reference_apps_cutoff():
-    assert app_module.PROB_THRESHOLD == 0.3
+def test_alert_rule_is_a_probability_gain_over_the_average_cell():
+    assert app_module.ALERT_PROB_GAIN == 2.0
 
 
 def test_get_earth_quake_estimates_filters_none_and_low_probability(monkeypatch):
+    # mean of the non-missing probabilities = (0.1 + 0.9 + 0.05 + 0.05) / 4
+    # = 0.275, so the cutoff is 2 x 0.275 = 0.55
     fake_day_df = pd.DataFrame([
         {"cell_lat": 1.5, "cell_lon": 2.5, "proba_xgboost": None},  # missing -> skipped
-        {"cell_lat": 3.5, "cell_lon": 4.5, "proba_xgboost": 0.1},   # <= threshold -> skipped
-        {"cell_lat": 5.5, "cell_lon": 6.5, "proba_xgboost": 0.9},   # > threshold -> kept
+        {"cell_lat": 3.5, "cell_lon": 4.5, "proba_xgboost": 0.1},   # below 0.55 -> skipped
+        {"cell_lat": 5.5, "cell_lon": 6.5, "proba_xgboost": 0.9},   # above 0.55 -> kept
+        {"cell_lat": 7.5, "cell_lon": 8.5, "proba_xgboost": 0.05},
+        {"cell_lat": 9.5, "cell_lon": 0.5, "proba_xgboost": 0.05},
     ])
     fake_asof_date = "FAKE_ASOF"
     fake_horizon_end = "FAKE_HORIZON_END"
@@ -45,6 +49,14 @@ def test_get_earth_quake_estimates_filters_none_and_low_probability(monkeypatch)
     assert lat_lng == "new google.maps.LatLng(5.5,6.5),"
     assert asof_date == fake_asof_date
     assert horizon_end == fake_horizon_end
+
+
+def test_get_earth_quake_estimates_all_missing_shows_nothing(monkeypatch):
+    fake_day_df = pd.DataFrame([{"cell_lat": 1.5, "cell_lon": 2.5, "proba_xgboost": None}])
+    monkeypatch.setattr(app_module.inference, "get_forecast",
+                        lambda horizon_day=1, force_refresh=False: (fake_day_df, "A", "B"))
+    lat_lng, _, _ = app_module.get_earth_quake_estimates(1)
+    assert lat_lng == ""
 
 
 def test_get_earth_quake_estimates_real_cache_stays_within_contract():
