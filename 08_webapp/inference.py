@@ -50,6 +50,17 @@ the validation-fit calibration map stage 05 wrote
 code stage 06 scores). Raw boosted-tree scores overstated the real event
 rate several-fold, so showing them as probabilities would mislead.
 
+Active cells: stage 04's own causal rule (active_cell_table), applied to
+today's catalog - cells with >= 50 events by the end of the training
+period (with the Mc estimated from training-period events, exactly as in
+training), plus any cell that has reached 50 events since (Mc from events
+up to the day it qualified). So a new sequence in a previously quiet cell
+appears on the map as soon as it qualifies, and nothing is computed with a
+rule the models were not trained under. Only the last LIVE_LOOKBACK_DAYS
+of daily history is recomputed per refresh (the longest trailing window is
+365 days; compute_cell_features offsets the expanding counts by the events
+before that window).
+
 Input:  ../outputs/03_processed/03_cleaned_catalog.csv (stage 03 output)
         ../outputs/05_models/05_feature_columns.json, 05_imputer.pkl,
         05_model_{adaboost_dt,adaboost_rf,xgboost}.pkl,
@@ -60,6 +71,7 @@ Input:  ../outputs/03_processed/03_cleaned_catalog.csv (stage 03 output)
 
 import importlib.util
 import json
+import sys
 import threading
 from pathlib import Path
 
@@ -72,6 +84,7 @@ SCRIPTS_DIR = ROOT / "scripts"
 PROCESSED_DIR = ROOT / "outputs" / "03_processed"
 MODELS_DIR = ROOT / "outputs" / "05_models"
 METRICS_DIR = ROOT / "outputs" / "06_metrics"
+LIVE_LOOKBACK_DAYS = 400   # >= the longest trailing window (365d) plus a margin for the decays
 
 MODEL_KEYS = {
     "adaboost_dt": ("AdaBoost + Decision Tree", "05_model_adaboost_dt.pkl"),
@@ -92,6 +105,8 @@ def _load_script_module(filename, module_name):
     starts with a digit, so it can't be a normal `import`). Executing the
     module only defines functions/constants - any `main()` is guarded by
     `if __name__ == "__main__"` and never runs here."""
+    if str(SCRIPTS_DIR) not in sys.path:
+        sys.path.insert(0, str(SCRIPTS_DIR))   # the stage modules import each other (e.g. `import common`)
     spec = importlib.util.spec_from_file_location(module_name, str(SCRIPTS_DIR / filename))
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -104,6 +119,7 @@ def _load_feature_engineering_module():
 
 _feat_mod = _load_feature_engineering_module()
 _calibration = _load_script_module("calibration.py", "stage05_calibration")
+import common as _common  # noqa: E402 (scripts/ is on sys.path after the loads above)
 FORECAST_HORIZON_DAYS = _feat_mod.FORECAST_HORIZON_DAYS  # max horizon_day (7)
 MAG_THRESHOLD = 4.5
 
@@ -111,6 +127,17 @@ _lock = threading.Lock()
 _cache = {"forecast_df": None, "asof_date": None}
 
 _TARGET_COLS = [f"target_h{d}" for d in range(1, FORECAST_HORIZON_DAYS + 1)]
+
+
+STATIC_END = _common.TRAIN_END
+
+
+def _active_cells(df, min_events_per_cell=None):
+    """[(cell_lat_floor, cell_lon_floor, mc_cell)] for the live forecast -
+    stage 04's causal rule on the current catalog (see module docstring)."""
+    mep = min_events_per_cell or _feat_mod.MIN_EVENTS_PER_CELL
+    tbl = _feat_mod.active_cell_table(df, STATIC_END + pd.Timedelta(days=1), mep)
+    return list(zip(tbl["cell_lat_floor"], tbl["cell_lon_floor"], tbl["mc_cell"]))
 
 
 def _compute_live_features(min_events_per_cell=None, n_lookback_days=1):
@@ -124,25 +151,26 @@ def _compute_live_features(min_events_per_cell=None, n_lookback_days=1):
     n_lookback_days=1 -> just today's row, which is all the live dashboard
     needs now that horizon_day (not which day this snapshot was taken) is
     what varies the forecast."""
-    mep = min_events_per_cell or _feat_mod.MIN_EVENTS_PER_CELL
-    mag_threshold = 4.5
+    mag_threshold = MAG_THRESHOLD
 
     catalog_path = PROCESSED_DIR / "03_cleaned_catalog.csv"
-    df = pd.read_csv(catalog_path)
+    df = pd.read_csv(catalog_path, usecols=["time", "latitude", "longitude", "mag"])
     df["time"] = pd.to_datetime(df["time"], format="mixed", utc=True)
 
     df["cell_lat_floor"] = np.floor(df["latitude"]).astype(int)
     df["cell_lon_floor"] = np.floor(df["longitude"]).astype(int)
 
-    cell_counts = df.groupby(["cell_lat_floor", "cell_lon_floor"]).size()
-    active_cells = cell_counts[cell_counts >= mep].index
+    cells = _active_cells(df, min_events_per_cell)
+    active_cells = pd.MultiIndex.from_tuples([(a, b) for a, b, _ in cells],
+                                             names=["cell_lat_floor", "cell_lon_floor"])
+    mc_by_cell = {(a, b): mc for a, b, mc in cells}
 
     df_active = df.set_index(["cell_lat_floor", "cell_lon_floor"])
     df_active = df_active.loc[df_active.index.isin(active_cells)].reset_index()
 
-    all_days = pd.date_range(
-        df["time"].dt.floor("D").min(), df["time"].dt.floor("D").max(), freq="D", tz="UTC"
-    )
+    last_day = df["time"].dt.floor("D").max()
+    all_days = pd.date_range(max(df["time"].dt.floor("D").min(), last_day - pd.Timedelta(days=LIVE_LOOKBACK_DAYS)),
+                             last_day, freq="D", tz="UTC")
     asof_date = all_days[-1]
 
     # neighbor_decay_count_hl{N}d (stage 04's spatial feature: exponentially
@@ -160,7 +188,7 @@ def _compute_live_features(min_events_per_cell=None, n_lookback_days=1):
     rows = []
     for clat, clon in active_cells:
         g = df_active[(df_active["cell_lat_floor"] == clat) & (df_active["cell_lon_floor"] == clon)]
-        mc_cell = _feat_mod.maxc_completeness_magnitude(g["mag"].values)
+        mc_cell = mc_by_cell[(clat, clon)]
         feats = _feat_mod.compute_cell_features(g, all_days, mc_cell, mag_threshold)
         feats[neighbor_col] = neighbor_activity[(clat, clon)]
         recent = feats.tail(n_lookback_days).copy()
@@ -244,7 +272,9 @@ def _load_model_artifacts():
     with open(MODELS_DIR / "05_feature_columns.json", encoding="utf-8") as f:
         feat_info = json.load(f)
     feature_cols = feat_info["feature_columns"]
-    base_cols = [c for c in feature_cols if not c.endswith("_missing")]
+    # base_columns = the horizon-independent inputs the imputer was fit on
+    # (stage 05 adds horizon_day separately - see scripts/common.py)
+    base_cols = feat_info["base_columns"]
     nan_source_cols = feat_info["nan_indicator_source_columns"]
     imputer = joblib.load(MODELS_DIR / "05_imputer.pkl")
 
@@ -281,8 +311,9 @@ def _predict_all_models(live_df):
     calibration map (see module docstring)."""
     X = live_df[_BASE_COLS].copy()
     for c in _NAN_SOURCE_COLS:
-        X[f"{c}_missing"] = X[c].isna().astype(int)
-    X[_BASE_COLS] = _IMPUTER.transform(X[_BASE_COLS])
+        X[f"{c}_missing"] = X[c].isna().astype(np.int8)
+    X[_BASE_COLS] = _IMPUTER.transform(X[_BASE_COLS]).astype(np.float32)
+    X["horizon_day"] = live_df["horizon_day"].to_numpy()
     X = X[_FEATURE_COLS]
 
     proba = {}

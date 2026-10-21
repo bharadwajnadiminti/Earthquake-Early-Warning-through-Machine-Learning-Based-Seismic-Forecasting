@@ -158,6 +158,7 @@ class EtasBaseline:
     KERNEL_DAYS = 365
     ALPHA_GRID = [0.1, 0.2, 0.3, 0.45, 0.6, 0.8, 1.0]
     P_GRID = [1.0, 1.15, 1.3, 1.5, 1.8]
+    CELL_CHUNK = 200          # cells per FFT convolution block (bounds memory)
 
     def __init__(self, catalog, mag_threshold=4.5, max_horizon=7, max_fit_rows=2_000_000, seed=42):
         """catalog: cleaned event catalog with time (tz-aware UTC), latitude,
@@ -172,49 +173,32 @@ class EtasBaseline:
         cat["clon"] = np.floor(cat["longitude"]).astype(int)
         self.cat = cat
 
-    # -- precomputation on a (cells x days) grid
-    def _setup_grid(self, df):
-        cells = df[["cell_lat", "cell_lon"]].drop_duplicates().reset_index(drop=True)
+    # -- layout: cells x days, built once from the rows the model will see
+    def _setup_grid(self, rows):
+        cells = rows[["cell_lat", "cell_lon"]].drop_duplicates().reset_index(drop=True)
         self.cell_index = {(float(a), float(b)): i for i, (a, b) in enumerate(zip(cells["cell_lat"], cells["cell_lon"]))}
-        floors = [(int(np.floor(a)), int(np.floor(b))) for a, b in zip(cells["cell_lat"], cells["cell_lon"])]
-        day_min = min(df["day"].min(), self.cat["day"].min())
-        day_max = df["day"].max()
-        self.days = pd.date_range(day_min, day_max, freq="D")
-        self.day0 = self.days[0]
-        n_days = len(self.days)
-
-        cat = self.cat[self.cat["day"] <= day_max]
-        d_idx = ((cat["day"] - self.day0).dt.days).to_numpy()
-        keys = list(zip(cat["clat"].to_numpy(), cat["clon"].to_numpy()))
-        self._ev = pd.DataFrame({"key": keys, "d": d_idx, "mag": cat["mag"].to_numpy()})
-        self._floors = floors
-
-        # target-magnitude events per (cell, day) for mu_c
-        sig = cat["mag"].to_numpy() >= self.mag_threshold
-        self.sig_counts = np.zeros((len(floors), n_days))
-        fi = {f: i for i, f in enumerate(floors)}
-        for k, d in zip(np.array(keys, dtype=object)[sig], d_idx[sig]):
-            i = fi.get(tuple(k))
-            if i is not None:
-                self.sig_counts[i, d] += 1
-        self.n_days = n_days
+        self._floors = [(int(np.floor(a)), int(np.floor(b))) for a, b in zip(cells["cell_lat"], cells["cell_lon"])]
+        self.day0 = min(rows["day"].min(), self.cat["day"].min())
+        self.n_days = (rows["day"].max() - self.day0).days + 1
+        cat = self.cat[self.cat["day"] <= rows["day"].max()]
+        self._ev = pd.DataFrame({"clat": cat["clat"].to_numpy(), "clon": cat["clon"].to_numpy(),
+                                 "d": (cat["day"] - self.day0).dt.days.to_numpy(), "mag": cat["mag"].to_numpy()})
 
     def _productivity_grids(self, alpha):
-        """(own, neighbour) daily productivity sums sum 10^(alpha (M - M_TRIG)), cells x days."""
-        ev = self._ev.copy()
-        ev["w"] = 10.0 ** (alpha * (ev["mag"] - self.M_TRIG))
-        per_key = ev.groupby(["key", "d"])["w"].sum()
-        by_key = {}
-        for (k, d), w in per_key.items():
-            by_key.setdefault(k, {})[d] = w
-        own = np.zeros((len(self._floors), self.n_days))
+        """(own, neighbour) daily productivity sums sum 10^(alpha (M - M_TRIG)), cells x days (float32)."""
+        w = 10.0 ** (alpha * (self._ev["mag"].to_numpy() - self.M_TRIG))
+        per_cell_day = pd.Series(w).groupby([self._ev["clat"], self._ev["clon"], self._ev["d"]]).sum()
+        key_index = {}
+        for (clat, clon, d), v in per_cell_day.items():
+            key_index.setdefault((clat, clon), []).append((d, v))
+        own = np.zeros((len(self._floors), self.n_days), dtype=np.float32)
         nb = np.zeros_like(own)
         for i, (fl, fo) in enumerate(self._floors):
-            for d, w in by_key.get((fl, fo), {}).items():
-                own[i, d] += w
+            for d, v in key_index.get((fl, fo), ()):
+                own[i, d] += v
             for dl, do in NEIGHBOR_OFFSETS:
-                for d, w in by_key.get((fl + dl, fo + do), {}).items():
-                    nb[i, d] += w
+                for d, v in key_index.get((fl + dl, fo + do), ()):
+                    nb[i, d] += v
         return own, nb
 
     def _omori_kernel(self, p, h):
@@ -224,28 +208,30 @@ class EtasBaseline:
             return np.log(b / a)
         return (b ** (1 - p) - a ** (1 - p)) / (1 - p)
 
-    def _triggered(self, grid, p):
-        """{h: cells x days array} of sum_past S[s] * F_h(t - s)."""
-        out = {}
-        for h in range(1, self.max_horizon + 1):
-            k = self._omori_kernel(p, h)
-            conv = fftconvolve(grid, k[None, :], axes=1)[:, :self.n_days]
-            out[h] = np.maximum(conv, 0.0)
-        return out
-
     def _row_index(self, df):
         ci = np.array([self.cell_index.get((float(a), float(b)), -1)
                        for a, b in zip(df["cell_lat"].to_numpy(), df["cell_lon"].to_numpy())])
         di = ((df["day"] - self.day0).dt.days).to_numpy()
         return ci, di, df["horizon_day"].to_numpy().astype(int)
 
-    def _features(self, trig_own, trig_nb, ci, di, h):
-        own = np.empty(len(ci))
-        nb = np.empty(len(ci))
-        for hh in np.unique(h):
-            m = h == hh
-            own[m] = trig_own[hh][ci[m], di[m]]
-            nb[m] = trig_nb[hh][ci[m], di[m]]
+    def _features(self, own_g, nb_g, p, ci, di, h):
+        """Per-row triggered sums sum_past S[s] * F_h(t - s), own cell and
+        neighbours, computed one block of cells at a time and gathered only
+        at the requested (cell, day, horizon) rows."""
+        own = np.zeros(len(ci))
+        nb = np.zeros(len(ci))
+        kernels = {hh: self._omori_kernel(p, hh) for hh in np.unique(h)}
+        for c0 in range(0, len(self._floors), self.CELL_CHUNK):
+            in_chunk = (ci >= c0) & (ci < c0 + self.CELL_CHUNK)
+            if not in_chunk.any():
+                continue
+            for hh, k in kernels.items():
+                m = in_chunk & (h == hh)
+                if not m.any():
+                    continue
+                for grid, out in ((own_g, own), (nb_g, nb)):
+                    conv = fftconvolve(grid[c0:c0 + self.CELL_CHUNK], k[None, :], axes=1)[:, :self.n_days]
+                    out[m] = np.maximum(conv[ci[m] - c0, di[m]], 0.0)
         return own, nb
 
     @staticmethod
@@ -264,9 +250,10 @@ class EtasBaseline:
         lay out the cell/day grid - its labels are never read)."""
         self._setup_grid(all_rows)
         train_end = (train["day"].max() - self.day0).days
-        n_train_days = max(train_end + 1, 1)
         # background rate per cell: training-period target events per day only
-        self.mu = (self.sig_counts[:, :train_end + 1].sum(axis=1) + 0.5) / n_train_days
+        sig = self._ev[(self._ev["mag"] >= self.mag_threshold) & (self._ev["d"] <= train_end)]
+        sig_counts = sig.groupby(["clat", "clon"]).size()
+        self.mu = np.array([(sig_counts.get(f, 0) + 0.5) / (train_end + 1) for f in self._floors])
 
         if len(train) > self.max_fit_rows:
             train = train.sample(self.max_fit_rows, random_state=self.seed)
@@ -278,8 +265,7 @@ class EtasBaseline:
         for alpha in self.ALPHA_GRID:
             own_g, nb_g = self._productivity_grids(alpha)
             for p in self.P_GRID:
-                t_own, t_nb = self._triggered(own_g, p), self._triggered(nb_g, p)
-                own, nb = self._features(t_own, t_nb, ci, di, h)
+                own, nb = self._features(own_g, nb_g, p, ci, di, h)
                 scale = max(own.mean(), 1e-9)
                 theta0 = np.log([0.5, 0.01 / scale, 0.2])
                 res = minimize(self._nll, theta0, args=(base, own, nb, y), method="L-BFGS-B",
@@ -287,19 +273,18 @@ class EtasBaseline:
                 if best is None or res.fun < best["nll"]:
                     best = {"nll": float(res.fun), "alpha": alpha, "p": p, "theta": res.x}
         self.alpha, self.p, self.theta = best["alpha"], best["p"], best["theta"]
-        own_g, nb_g = self._productivity_grids(self.alpha)
-        self._t_own, self._t_nb = self._triggered(own_g, self.p), self._triggered(nb_g, self.p)
+        self._grids = self._productivity_grids(self.alpha)
         beta, K, w = np.exp(self.theta)
         self.params = {"alpha": self.alpha, "p": self.p, "c_days": self.C_DAYS, "beta": float(beta),
                        "K": float(K), "neighbor_weight": float(w), "m_trig": self.M_TRIG,
-                       "train_nll": best["nll"]}
+                       "train_nll": best["nll"], "fit_rows": int(len(y))}
         return self
 
     def predict(self, df):
         ci, di, h = self._row_index(df)
         if (ci < 0).any():
             raise ValueError("EtasBaseline.predict got a cell that was not in all_rows at fit time")
-        own, nb = self._features(self._t_own, self._t_nb, ci, di, h)
+        own, nb = self._features(*self._grids, self.p, ci, di, h)
         lam = self._lam(self.theta, self.mu[ci] * h, own, nb)
         return -np.expm1(-lam)
 

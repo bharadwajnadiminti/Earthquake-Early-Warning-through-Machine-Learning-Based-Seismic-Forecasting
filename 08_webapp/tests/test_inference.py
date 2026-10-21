@@ -48,11 +48,14 @@ def test_load_feature_engineering_module_exposes_expected_api():
     assert mod.MIN_EVENTS_PER_CELL == 50
 
 
-def test_model_artifacts_loaded_at_import_include_all_three_models():
+def test_model_artifacts_loaded_at_import_match_the_model_manifest():
     # _load_model_artifacts() already ran once at import time against the
-    # real outputs/05_models/ - assert all three trained models loaded,
-    # not reimplemented or stubbed.
-    assert set(inference._MODELS.keys()) == {"adaboost_dt", "adaboost_rf", "xgboost"}
+    # real outputs/05_models/ - every model stage 05 trained on the current
+    # data (its 05_model_manifest.json) is loaded, and nothing else (stage 05
+    # moves models trained on other data to superseded/).
+    manifest = json.loads((inference.MODELS_DIR / "05_model_manifest.json").read_text())
+    assert set(inference._MODELS.keys()) == set(manifest) & set(inference.MODEL_KEYS)
+    assert "xgboost" in inference._MODELS
     assert len(inference._BASE_COLS) > 0
     assert len(inference._FEATURE_COLS) > len(inference._BASE_COLS)  # + _missing indicator cols
     assert len(inference._NAN_SOURCE_COLS) > 0
@@ -206,6 +209,7 @@ def test_predict_all_models_synthetic_rows():
         row_missing[c] = np.nan  # exercises the missing-indicator + imputer fill-in path
 
     df = pd.DataFrame([row_complete, row_missing])
+    df["horizon_day"] = [1, 7]
     proba = inference._predict_all_models(df)
 
     assert set(proba.keys()) == set(inference._MODELS.keys())

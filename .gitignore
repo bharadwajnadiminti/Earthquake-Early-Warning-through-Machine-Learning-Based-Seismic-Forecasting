@@ -29,6 +29,7 @@ temp/
 dataset/usgs_earthquake_catalog.csv
 outputs/03_processed/03_cleaned_catalog.csv
 outputs/04_features/04_feature_matrix.csv
+outputs/04_features/04_feature_matrix.parquet
 outputs/02_profiling/usgs_earthquake_profile.json
 
 # Ad-hoc stdout capture from a manual stage-01 run, not a pipeline artifact.

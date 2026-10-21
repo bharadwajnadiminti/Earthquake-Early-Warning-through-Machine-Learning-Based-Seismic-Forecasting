@@ -19,7 +19,12 @@ reported separately and clearly labeled), a confusion matrix, and a
 calibration curve (+ Brier score). All three are compared in one table.
 ROC curves, PR curves, and feature-importance plots are saved as PNG.
 
-Input:  ../outputs/04_features/04_feature_matrix.csv
+Rows: every (cell, origin day) of the TEST split (common.split_masks) x
+every horizon_day 1..7 - the wide stage-04 matrix is expanded per horizon
+exactly as in training (scripts/common.py), so each test example is scored
+once per horizon_day.
+
+Input:  ../outputs/04_features/04_feature_matrix.parquet
         ../outputs/05_models/05_model_*.pkl, 05_imputer.pkl, 05_feature_columns.json
 Output: ../outputs/06_metrics/06_evaluation_metrics.json
         ../outputs/06_metrics/06_evaluation_metrics.csv   (comparison table)
@@ -62,14 +67,15 @@ from sklearn.metrics import (
 
 import baselines
 import calibration
+import common
 
 RANDOM_SEED = 42
 np.random.seed(RANDOM_SEED)
 sns.set_theme(style="whitegrid")
 
-FORECAST_HORIZON_DAYS = 7
-TRAIN_FRAC = 0.70
-VAL_FRAC = 0.15
+FORECAST_HORIZON_DAYS = common.FORECAST_HORIZON_DAYS
+BASELINE_TRAIN_ORIGIN_FRAC = 0.4   # share of train (cell, day) origins used to fit the baselines (memory)
+PERSISTENCE_COLS = [f"rolling_max_mag_{w}d" for w in baselines.PersistenceBaseline.WINDOWS]
 
 MODEL_FILES = {
     "AdaBoost + Decision Tree": "05_model_adaboost_dt.pkl",
@@ -81,25 +87,9 @@ COLORS = {"AdaBoost + Decision Tree": "#4C72B0", "AdaBoost + Random Forest": "#D
           baselines.EtasBaseline.name: "#C44E52"}
 
 
-def chronological_split(df, day_col="day"):
-    days = np.sort(df[day_col].unique())
-    n = len(days)
-    train_end = int(n * TRAIN_FRAC)
-    val_end = int(n * (TRAIN_FRAC + VAL_FRAC))
-    train_days = days[:train_end]
-    val_start = min(train_end + FORECAST_HORIZON_DAYS, val_end)
-    val_days = days[val_start:val_end]
-    test_start = min(val_end + FORECAST_HORIZON_DAYS, n)
-    test_days = days[test_start:]
-    train = df[df[day_col].isin(train_days)].copy()
-    val = df[df[day_col].isin(val_days)].copy()
-    test = df[df[day_col].isin(test_days)].copy()
-    return train, val, test
-
-
 def main():
     p = argparse.ArgumentParser(description="Evaluate the three tuned models on the test split (stage 06).")
-    p.add_argument("--features", type=str, default="../outputs/04_features/04_feature_matrix.csv")
+    p.add_argument("--features", type=str, default=common.FEATURE_MATRIX_PATH)
     p.add_argument("--models-dir", type=str, default="../outputs/05_models")
     p.add_argument("--outdir", type=str, default="../outputs/06_metrics")
     p.add_argument("--catalog", type=str, default="../outputs/03_processed/03_cleaned_catalog.csv",
@@ -111,32 +101,28 @@ def main():
     outdir = Path(args.outdir)
     outdir.mkdir(parents=True, exist_ok=True)
 
-    print(f"Loading {args.features} ...")
-    df = pd.read_csv(args.features)
-    df["day"] = pd.to_datetime(df["day"], utc=True)
-    train, val, test = chronological_split(df)
-    print(f"Test split: {len(test):,} rows, {test['day'].min()} -> {test['day'].max()}, "
-          f"positive rate={test['target'].mean():.4f}")
+    print(f"Loading the test split of {args.features} ...")
+    test = common.load_matrix(args.features, start=common.VAL_END + pd.Timedelta(days=1))
+    test = test[common.split_masks(test["day"])[2]].reset_index(drop=True)
+    test_long = common.long_frame(test, extra_cols=PERSISTENCE_COLS)
+    yte = test_long["target"].to_numpy()
+    print(f"Test split: {len(test):,} (cell, origin day) rows x {len(common.HORIZONS)} horizons = "
+          f"{len(yte):,} examples, {test['day'].min().date()} -> {test['day'].max().date()}, "
+          f"positive rate={yte.mean():.4f}")
 
     with open(models_dir / "05_feature_columns.json", encoding="utf-8") as f:
         feat_info = json.load(f)
     feature_cols = feat_info["feature_columns"]
-    base_cols = [c for c in feature_cols if not c.endswith("_missing")]
+    base_cols = feat_info["base_columns"]
     nan_source_cols = feat_info["nan_indicator_source_columns"]
-
-    Xte = test[base_cols].copy()
-    for c in nan_source_cols:
-        Xte[f"{c}_missing"] = Xte[c].isna().astype(int)
     imputer = joblib.load(models_dir / "05_imputer.pkl")
-    Xte[base_cols] = imputer.transform(Xte[base_cols])
-    Xte = Xte[feature_cols]
-    yte = test["target"].values
+    prep = (base_cols, nan_source_cols, imputer, feature_cols)
 
     results = {}
     roc_data, pr_data, cal_data, raw_cal_data = {}, {}, {}, {}
     proba_by_model = {}
     calibration_rows = []
-    h_te = test["horizon_day"].to_numpy()
+    h_te = test_long["horizon_day"].to_numpy()
 
     for name, fname in MODEL_FILES.items():
         path = models_dir / fname
@@ -144,7 +130,7 @@ def main():
             print(f"  SKIP {name}: {path} not found")
             continue
         model = joblib.load(path)
-        raw = model.predict_proba(Xte)[:, 1]
+        raw = common.flatten_wide(common.predict_wide(lambda X, h: model.predict_proba(X)[:, 1], test, *prep))
         key = fname[len("05_model_"):-len(".pkl")]
         cal_path = models_dir / f"05_calibrator_{key}.json"
         cal = None
@@ -275,14 +261,22 @@ def main():
     print(justification)
 
     # --- baselines + skill ----------------------------------------------------------
-    print(f"\nFitting baselines on the train split ({len(train):,} rows) - see baselines.py ...")
+    train = common.load_matrix(args.features, columns=["day", "cell_lat", "cell_lon", *PERSISTENCE_COLS,
+                                                        *common.TARGET_COLS], end=common.TRAIN_END)
+    train = train[common.split_masks(train["day"])[0]]
+    train = train.sample(frac=BASELINE_TRAIN_ORIGIN_FRAC, random_state=RANDOM_SEED).sort_values("day")
+    train_long = common.long_frame(train, extra_cols=PERSISTENCE_COLS)
+    del train
+    print(f"\nFitting baselines on {len(train_long):,} train examples ({BASELINE_TRAIN_ORIGIN_FRAC:.0%} of train "
+          f"origins) - see baselines.py ...")
     catalog = pd.read_csv(args.catalog, usecols=["time", "latitude", "longitude", "mag"])
     catalog["time"] = pd.to_datetime(catalog["time"], format="mixed", utc=True)
-    fitted = baselines.fit_all_baselines(train, df, catalog, args.mag_threshold, FORECAST_HORIZON_DAYS)
-    del catalog
+    grid_rows = pd.concat([train_long[["day", "cell_lat", "cell_lon"]], test_long[["day", "cell_lat", "cell_lon"]]])
+    fitted = baselines.fit_all_baselines(train_long, grid_rows, catalog, args.mag_threshold, FORECAST_HORIZON_DAYS)
+    del catalog, grid_rows, train_long
     baseline_metrics, baseline_params = {}, {}
     for bname, b in fitted.items():
-        bp = b.predict(test)
+        bp = b.predict(test_long)
         proba_by_model[bname] = bp
         baseline_metrics[bname] = baselines.probabilistic_metrics(yte, bp)
         baseline_params[bname] = getattr(b, "params", None)
@@ -312,48 +306,44 @@ def main():
     # mean predicted risk should climb monotonically with horizon_day (longer
     # window = more chances for an event), and should differ visibly between
     # e.g. horizon_day=1 and horizon_day=7 rather than being flat.
-    if "horizon_day" in test.columns:
-        horizon_vals = test["horizon_day"].to_numpy()
-        horizon_rows = []
-        for name, proba in proba_by_model.items():
-            for h in sorted(np.unique(horizon_vals)):
-                mask = horizon_vals == h
-                y_h, p_h = yte[mask], proba[mask]
-                row = {
-                    "model": name, "horizon_day": int(h), "n": int(mask.sum()),
-                    "positive_rate": float(y_h.mean()), "mean_predicted_proba": float(p_h.mean()),
-                    "roc_auc": float(roc_auc_score(y_h, p_h)) if len(np.unique(y_h)) > 1 else None,
-                    "pr_auc": float(average_precision_score(y_h, p_h)) if len(np.unique(y_h)) > 1 else None,
-                    "brier": float(brier_score_loss(y_h, p_h)),
-                    "log_loss": float(log_loss(y_h, np.clip(p_h, baselines.EPS, 1 - baselines.EPS), labels=[0, 1])),
-                }
-                horizon_rows.append(row)
-        horizon_df = pd.DataFrame(horizon_rows)
-        horizon_df.to_csv(outdir / "06_metrics_by_horizon.csv", index=False)
-        print("\n=== Per-horizon-day breakdown (evidence the horizon signal is genuinely learned) ===")
-        print(horizon_df.to_string(index=False))
+    horizon_vals = h_te
+    horizon_rows = []
+    for name, proba in proba_by_model.items():
+        for h in sorted(np.unique(horizon_vals)):
+            mask = horizon_vals == h
+            y_h, p_h = yte[mask], proba[mask]
+            row = {
+                "model": name, "horizon_day": int(h), "n": int(mask.sum()),
+                "positive_rate": float(y_h.mean()), "mean_predicted_proba": float(p_h.mean()),
+                "roc_auc": float(roc_auc_score(y_h, p_h)) if len(np.unique(y_h)) > 1 else None,
+                "pr_auc": float(average_precision_score(y_h, p_h)) if len(np.unique(y_h)) > 1 else None,
+                "brier": float(brier_score_loss(y_h, p_h)),
+                "log_loss": float(log_loss(y_h, np.clip(p_h, baselines.EPS, 1 - baselines.EPS), labels=[0, 1])),
+            }
+            horizon_rows.append(row)
+    horizon_df = pd.DataFrame(horizon_rows)
+    horizon_df.to_csv(outdir / "06_metrics_by_horizon.csv", index=False)
+    print("\n=== Per-horizon-day breakdown (evidence the horizon signal is genuinely learned) ===")
+    print(horizon_df.to_string(index=False))
 
-        fig, ax = plt.subplots(figsize=(7, 5))
-        for name in proba_by_model:
-            sub = horizon_df[horizon_df["model"] == name]
-            if len(sub):
-                ax.plot(sub["horizon_day"], sub["mean_predicted_proba"], marker="o", label=name,
-                        color=COLORS.get(name), ls="--" if name.startswith("Baseline") else "-")
-        hs = sorted(np.unique(horizon_vals))
-        ax.plot(hs, [yte[horizon_vals == h].mean() for h in hs], marker="x", color="black",
-                label="Actual positive rate")
-        ax.set_xlabel("Forecast horizon (days ahead)")
-        ax.set_ylabel("Mean predicted P(event by this horizon) — test set")
-        ax.set_title("Predicted risk vs. forecast horizon\n(rising, non-flat curve = day-by-day variation works)")
-        ax.legend()
-        fig.tight_layout()
-        fig.savefig(outdir / "06_risk_by_horizon.png", dpi=150)
-        plt.close(fig)
-        print(f"Per-horizon breakdown written to: {outdir / '06_metrics_by_horizon.csv'}, "
-              f"{outdir / '06_risk_by_horizon.png'}")
-    else:
-        print("\n(no 'horizon_day' column in the feature matrix - skipping per-horizon breakdown; "
-              "re-run stage 04 to regenerate the multi-horizon feature matrix.)")
+    fig, ax = plt.subplots(figsize=(7, 5))
+    for name in proba_by_model:
+        sub = horizon_df[horizon_df["model"] == name]
+        if len(sub):
+            ax.plot(sub["horizon_day"], sub["mean_predicted_proba"], marker="o", label=name,
+                    color=COLORS.get(name), ls="--" if name.startswith("Baseline") else "-")
+    hs = sorted(np.unique(horizon_vals))
+    ax.plot(hs, [yte[horizon_vals == h].mean() for h in hs], marker="x", color="black",
+            label="Actual positive rate")
+    ax.set_xlabel("Forecast horizon (days ahead)")
+    ax.set_ylabel("Mean predicted P(event by this horizon) — test set")
+    ax.set_title("Predicted risk vs. forecast horizon\n(rising, non-flat curve = day-by-day variation works)")
+    ax.legend()
+    fig.tight_layout()
+    fig.savefig(outdir / "06_risk_by_horizon.png", dpi=150)
+    plt.close(fig)
+    print(f"Per-horizon breakdown written to: {outdir / '06_metrics_by_horizon.csv'}, "
+          f"{outdir / '06_risk_by_horizon.png'}")
 
     # --- plots ------------------------------------------------------------------
     fig, ax = plt.subplots(figsize=(7, 6))

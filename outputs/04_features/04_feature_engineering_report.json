@@ -1,30 +1,50 @@
 {
   "grid_size_deg": 1.0,
   "min_events_per_cell": 50,
-  "n_active_cells": 375,
-  "n_total_cells_with_any_event": 4647,
-  "active_cell_event_coverage_pct": 89.82,
+  "n_active_cells": 383,
+  "n_active_cells_by_static_end": 298,
+  "n_cells_joined_after_static_end": 85,
+  "n_total_cells_with_any_event": 4689,
+  "active_cell_event_coverage_pct": 89.95,
   "warmup_min_events": 5,
   "forecast_horizon_days": 7,
   "mag_threshold": 4.5,
   "min_events_for_b_value": 10,
-  "rows_dropped_warmup": 18400,
-  "rows_dropped_no_label": 2625,
-  "final_row_count": 1522325,
-  "final_column_count": 35,
-  "target_positive_rate": 0.0365,
+  "static_end": "2026-03-31",
+  "origin_stride_days": 1,
+  "catalog_rows": 246453,
+  "catalog_date_range": [
+    "2025-01-01 00:02:10.026000+00:00",
+    "2026-10-21 09:34:27.737000+00:00"
+  ],
+  "active_cell_event_coverage_full_catalog_pct": 89.95,
+  "rows_dropped_warmup": 10361,
+  "rows_dropped_no_label": 2676,
+  "final_row_count": 192736,
+  "final_row_count_long": 1349152,
+  "final_column_count": 40,
+  "target_positive_rate": 0.0311,
   "target_positive_rate_by_horizon_day": {
-    "1": 0.0124,
-    "2": 0.0218,
-    "3": 0.0301,
-    "4": 0.0377,
-    "5": 0.0447,
-    "6": 0.0514,
-    "7": 0.0577
+    "1": 0.0109,
+    "2": 0.0189,
+    "3": 0.0259,
+    "4": 0.0322,
+    "5": 0.038,
+    "6": 0.0434,
+    "7": 0.0486
   },
-  "target_positive_count": 55631,
+  "target_positive_count": 41997,
+  "target_positive_count_by_horizon_day": {
+    "1": 2101,
+    "2": 3646,
+    "3": 4985,
+    "4": 6197,
+    "5": 7318,
+    "6": 8374,
+    "7": 9376
+  },
   "date_range": [
     "2025-01-01 00:00:00+00:00",
-    "2026-09-21 00:00:00+00:00"
+    "2026-10-14 00:00:00+00:00"
   ]
 }

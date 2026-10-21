@@ -51,6 +51,12 @@ each step cites the specific finding it responds to:
      (with their real missingness) in the cleaned file purely for traceability/
      audit; stage 04 does not read them.
 
+  5b. Optional uniform magnitude floor (--min-magnitude, default: none,
+     i.e. keep all magnitudes as before). Useful for a catalog fetched with
+     a magnitude cut-off: USGS revises magnitudes after publication, so a
+     few events end up below the requested minimum, and a floor applied
+     here makes the lower bound one explicit rule.
+
   6. Sort chronologically by `time` ascending and reset the index. This
      dataset is used throughout with TimeSeriesSplit / chronological
      train-val-test splits, so a stable chronological order is required to
@@ -93,6 +99,8 @@ def main():
     p.add_argument("--report", type=str, default="../outputs/03_processed/03_cleaning_report.json")
     p.add_argument("--eventtype", type=str, default="earthquake",
                    help="Event type to keep. Default 'earthquake' (matches stage 01's default filter).")
+    p.add_argument("--min-magnitude", type=float, default=None,
+                   help="Drop events below this magnitude (docstring point 5b). Default: keep all.")
     args = p.parse_args()
 
     in_path = Path(args.input)
@@ -152,6 +160,13 @@ def main():
     log("04_physical_bounds_filter", df)
     removed_bounds = before - len(df)
 
+    # --- 5b. uniform magnitude floor ------------------------------------------
+    before = len(df)
+    if args.min_magnitude is not None:
+        df = df[df["mag"] >= args.min_magnitude]
+    log("04b_min_magnitude_floor", df)
+    removed_below_floor = before - len(df)
+
     # --- 6. sort chronologically ---------------------------------------------
     df = df.sort_values("time").reset_index(drop=True)
     log("05_sorted_chronologically", df)
@@ -172,7 +187,9 @@ def main():
             "missing_time": int(removed_missing_time),
             "non_matching_eventtype": int(removed_eventtype),
             "out_of_physical_bounds": int(removed_bounds),
+            "below_min_magnitude": int(removed_below_floor),
         },
+        "min_magnitude": args.min_magnitude,
         "final_row_count": int(len(df)),
         "final_date_range": [str(df["time"].min()), str(df["time"].max())],
         "not_imputed_not_used_downstream": {

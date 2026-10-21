@@ -1,23 +1,26 @@
 {
-  "train_rows": 1027922,
-  "val_rows": 227192,
-  "test_rows": 230657,
+  "train_rows": 123143,
+  "val_rows": 31794,
+  "test_rows": 33294,
+  "rows_are": "(cell, origin day); x7 horizon_day examples each",
   "train_date_range": [
     "2025-01-01 00:00:00+00:00",
-    "2026-03-16 00:00:00+00:00"
+    "2026-03-24 00:00:00+00:00"
   ],
   "val_date_range": [
-    "2026-03-24 00:00:00+00:00",
-    "2026-06-18 00:00:00+00:00"
+    "2026-04-01 00:00:00+00:00",
+    "2026-07-08 00:00:00+00:00"
   ],
   "test_date_range": [
-    "2026-06-26 00:00:00+00:00",
-    "2026-09-21 00:00:00+00:00"
+    "2026-07-16 00:00:00+00:00",
+    "2026-10-14 00:00:00+00:00"
   ],
-  "train_positive_rate": 0.03612822762816634,
-  "val_positive_rate": 0.03667382654318814,
-  "test_positive_rate": 0.038134546100920416,
+  "train_positive_rate": 0.030433839403898603,
+  "val_positive_rate": 0.031834398224283106,
+  "test_positive_rate": 0.03311192921933596,
   "purge_gap_days": 7,
-  "cv_n_splits": 5,
-  "cv_gap_rows_approx": 16353
+  "cv": "5 purged expanding-window day folds",
+  "training_examples": 862001,
+  "training_positive_examples": 26234,
+  "neg_rate": 1.0
 }

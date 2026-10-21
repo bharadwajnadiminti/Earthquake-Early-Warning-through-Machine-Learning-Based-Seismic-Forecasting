@@ -44,6 +44,40 @@
     "b_value_90d_missing",
     "b_value_365d_missing"
   ],
+  "base_columns": [
+    "cell_lat",
+    "cell_lon",
+    "mc_cell",
+    "historical_event_count",
+    "days_since_last_event",
+    "rolling_count_7d",
+    "rolling_mean_mag_7d",
+    "rolling_max_mag_7d",
+    "log_energy_7d",
+    "rolling_count_30d",
+    "rolling_mean_mag_30d",
+    "rolling_max_mag_30d",
+    "log_energy_30d",
+    "rolling_count_90d",
+    "rolling_mean_mag_90d",
+    "rolling_max_mag_90d",
+    "log_energy_90d",
+    "rolling_count_365d",
+    "rolling_mean_mag_365d",
+    "rolling_max_mag_365d",
+    "log_energy_365d",
+    "decay_count_hl3d",
+    "decay_log_energy_hl3d",
+    "decay_count_hl10d",
+    "decay_log_energy_hl10d",
+    "neighbor_decay_count_hl3d",
+    "b_value_90d",
+    "b_value_90d_n_events",
+    "b_value_365d",
+    "b_value_365d_n_events",
+    "doy_sin",
+    "doy_cos"
+  ],
   "nan_indicator_source_columns": [
     "rolling_mean_mag_7d",
     "rolling_max_mag_7d",
@@ -55,5 +89,6 @@
     "rolling_max_mag_365d",
     "b_value_90d",
     "b_value_365d"
-  ]
+  ],
+  "layout": "wide (see scripts/common.py)"
 }

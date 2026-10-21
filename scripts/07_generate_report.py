@@ -82,11 +82,20 @@ def main():
     lines.append(
         f"**Formulation:** spatio-temporal binary classification. The study region is gridded "
         f"into **{feat_report['grid_size_deg']} deg x {feat_report['grid_size_deg']} deg** cells; "
-        f"only **active cells** (>= {feat_report['min_events_per_cell']} historical catalog events) "
+        f"only **active cells** (>= {feat_report['min_events_per_cell']} catalog events) "
         f"are modeled — **{feat_report['n_active_cells']}** of {feat_report['n_total_cells_with_any_event']} "
         f"cells with any recorded event, covering **{feat_report['active_cell_event_coverage_pct']}%** "
         f"of all catalog events.\n"
     )
+    if "n_active_cells_by_static_end" in feat_report:
+        lines.append(
+            f"**Causal cell entry (no selection leakage):** {feat_report['n_active_cells_by_static_end']} cells "
+            f"had >= {feat_report['min_events_per_cell']} events by the end of the training period "
+            f"({feat_report['static_end']}) and are modeled from their warm-up onward; "
+            f"{feat_report['n_cells_joined_after_static_end']} more joined later, each only from the day its "
+            f"cumulative count reached {feat_report['min_events_per_cell']}. Each cell's completeness "
+            f"magnitude uses only events up to the training end (or its entry day). Earlier versions chose "
+            f"cells and Mc from the whole catalog, so test-period events influenced which cells were modeled.\n")
     lines.append(
         f"**Multi-horizon target:** for every active cell *c*, day *t*, and horizon_day *h* in "
         f"1..{feat_report['forecast_horizon_days']}: **y=1** if at least one event with magnitude >= "
@@ -113,8 +122,9 @@ def main():
         f"historical events (insufficient history before that to compute meaningful rolling features).\n"
     )
     lines.append(
-        f"- Final feature matrix: **{feat_report['final_row_count']:,}** (cell, day, horizon_day) rows "
-        f"({feat_report['forecast_horizon_days']} horizon_day rows per (cell, day)), "
+        f"- Final feature matrix: **{feat_report['final_row_count']:,}** (cell, origin day) rows x "
+        f"{feat_report['forecast_horizon_days']} horizons = "
+        f"**{feat_report.get('final_row_count_long', feat_report['final_row_count']):,}** examples, "
         f"**{feat_report['target_positive_count']:,}** positive "
         f"({fmt_pct(feat_report['target_positive_rate'])} averaged across all horizons).\n"
         f"- Date range: {feat_report['date_range'][0]} -> {feat_report['date_range'][1]}\n"
@@ -133,7 +143,7 @@ def main():
         "A finer grid (0.1-0.5 deg) with a shorter horizon over a single well-studied region "
         "(e.g. California, Japan) would likely forecast better and be more directly comparable to "
         "published regional models; the global/1-degree/7-day choice here maximizes usable positive "
-        "examples given the ~20-month catalog window available. See scripts/04_feature_engineering.py "
+        "examples given the ~21-month catalog window available. See scripts/04_feature_engineering.py "
         "docstring for the full reasoning.\n"
     )
 
@@ -150,10 +160,11 @@ def main():
     # --- 3. Train/val/test split ------------------------------------------------
     lines.append("## 3. Chronological Split\n")
     lines.append(
-        f"70/15/15 train/val/test split by unique day, with a "
+        f"Fixed-date chronological split (`scripts/common.py`; ~70/15/15 of the days), with a "
         f"{split_summary['purge_gap_days']}-day purge gap at each boundary (the label looks up to "
         f"{split_summary['purge_gap_days']} days into the future, so rows near a split boundary would "
-        f"otherwise leak information across it).\n"
+        f"otherwise leak information across it). Rows are (cell, origin day); each is scored at all 7 "
+        f"horizons.\n"
     )
     lines.append("| Split | Rows | Date range | Positive rate |")
     lines.append("|---|---|---|---|")
@@ -171,9 +182,8 @@ def main():
     lines.append("## 4. Model Comparison (Test Set)\n")
     lines.append(comp_df.to_markdown(index=False))
     lines.append("")
-    lines.append(f"Tuning: GridSearchCV, `scoring='roc_auc'`, `TimeSeriesSplit` "
-                  f"(n_splits={split_summary['cv_n_splits']}, gap~{split_summary['cv_gap_rows_approx']} rows) "
-                  f"on the train split only.\n")
+    lines.append(f"Cross-validation inside the train split: {split_summary.get('cv', 'time-ordered folds')} "
+                  f"(see `scripts/05_train_models.py`).\n")
 
     for name, params in best_params.items():
         lines.append(f"**{name} — best hyperparameters:**")

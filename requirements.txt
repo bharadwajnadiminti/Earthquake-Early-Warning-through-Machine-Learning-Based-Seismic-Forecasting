@@ -18,6 +18,7 @@ seaborn==0.13.2
 requests==2.34.2
 joblib==1.6.0
 tabulate==0.10.0
+pyarrow==26.0.0        # parquet feature matrix (scripts/common.py)
 
 # Stage 02 only (separate environment, Python <3.14 — see note above):
 # ydata-profiling==4.18.4

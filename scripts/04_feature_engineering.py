@@ -13,11 +13,30 @@ forecasting target open. This script implements a standard spatio-temporal
 "sliding daily forecast" formulation used widely in short-term operational
 earthquake forecasting research:
 
+  Catalog:
+    USGS ComCat, all magnitudes, 2025-01-01 to the latest stage-01 fetch.
+    Completeness varies strongly between regions (dense regional networks
+    report down to ~M1, elsewhere the catalog is complete only from about
+    M4-4.5), which is why per-cell completeness (mc_cell) is a feature and
+    why the target-magnitude features below count only M >= MAG_THRESHOLD.
+
   Spatial grid:
     1 deg x 1 deg lat/lon cells (cell_lat/cell_lon = floor(latitude/longitude),
-    reported here as the cell centroid, floor + 0.5). Restricted to "active"
-    cells with >= MIN_EVENTS_PER_CELL (50) events in the full cleaned catalog
-    -> 372 cells, covering ~90% of all catalog events. Inactive cells
+    reported here as the cell centroid, floor + 0.5). Restricted to
+    "active" cells with >= MIN_EVENTS_PER_CELL (50) events, decided
+    CAUSALLY (active_cell_table):
+      - cells with >= 50 events by common.TRAIN_END (end of training) are
+        modelled from their warm-up onward; this uses training data only;
+      - any other cell JOINS on the day its cumulative count reaches 50,
+        with no rows before that day.
+    Earlier versions counted events over the WHOLE catalog, so whether a
+    cell was modelled at all depended on events in the validation/test
+    period (selection leakage: a cell that became active during the test
+    period was included because of that future activity). A fixed list
+    frozen at the end of training would avoid the leak but could never
+    follow a NEW sequence in a previously quiet cell - which, for an early-
+    warning map, is exactly what must appear. With causal entry the live
+    dashboard applies the same rule to today's catalog. Inactive cells
     (mostly ocean/aseismic land with only 1-2 incidental events) are
     excluded: there isn't enough history in them to compute a meaningful
     rolling seismicity rate or b-value, and their forecast would be a
@@ -26,11 +45,12 @@ earthquake forecasting research:
     positive class.
 
   Temporal resolution:
-    Daily. For every active cell, one row is generated for (almost) every
-    calendar day in the catalog's span (2025-01-01 to 2026-09-11, 618 days),
-    subject to two trims: (a) a warm-up period per cell (see below) and
-    (b) the last FORECAST_HORIZON_DAYS days of the catalog, which have no
-    complete future window to label.
+    Daily. For every active cell, one forecast-origin row per calendar day
+    (--origin-stride N would keep every N-th day only, a memory option for
+    much longer catalogs; it is aligned to a fixed epoch so every cell has
+    the same origin days). Two trims: (a) a warm-up period per cell (see
+    below) and (b) the last FORECAST_HORIZON_DAYS days of the catalog, which
+    have no complete future window to label.
 
   Forecast horizon - MULTI-HORIZON, not a single fixed window:
     Earlier versions of this script emitted exactly one label per (cell,
@@ -49,7 +69,9 @@ earthquake forecasting research:
         MAG_THRESHOLD occurs in cell c during (day, day+horizon_day];
         else 0.
     `horizon_day` is then just another input feature (1..7) alongside the
-    rolling-window features. A single model trained this way can (and, per
+    rolling-window features. (Storage: the matrix keeps one row per
+    (cell, origin day) with seven label columns target_h1..target_h7 and is
+    expanded per horizon_day when it is used - see scripts/common.py.) A single model trained this way can (and, per
     stage 06's per-horizon breakdown, does) learn that near-term risk right
     after a burst of activity is elevated relative to the far end of the
     window - the real, physically-motivated signal is short-term aftershock
@@ -160,7 +182,8 @@ M6.1 in a 1-in-10 scenario" instead of a single point value. Used by
 08_webapp/inference.py for the dashboard's per-cell magnitude readout.
 
 Input:  ../outputs/03_processed/03_cleaned_catalog.csv
-Output: ../outputs/04_features/04_feature_matrix.csv
+Output: ../outputs/04_features/04_feature_matrix.parquet   (wide: one row per (cell, origin day))
+        ../outputs/04_features/04_active_cells.csv          (modelled cells + their Mc; read by the web app)
         ../outputs/04_features/04_data_dictionary.csv
         ../outputs/04_features/04_feature_engineering_report.json
 """
@@ -171,6 +194,11 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pq
+from scipy.signal import lfilter
+
+import common
 
 RANDOM_SEED = 42
 np.random.seed(RANDOM_SEED)
@@ -179,7 +207,10 @@ GRID_SIZE_DEG = 1.0
 MIN_EVENTS_PER_CELL = 50       # active-cell threshold
 WARMUP_MIN_EVENTS = 5          # per-cell warm-up before a row is emitted
 MIN_EVENTS_FOR_B = 10          # min qualifying events for a b-value to be trusted
-FORECAST_HORIZON_DAYS = 7
+FORECAST_HORIZON_DAYS = common.FORECAST_HORIZON_DAYS
+ORIGIN_STRIDE_DAYS = 1         # forecast-origin row every day (see docstring, "Temporal resolution")
+STRIDE_EPOCH = pd.Timestamp("2000-01-01", tz="UTC")
+CELLS_PER_WRITE = 100          # parquet row group = this many cells (bounds memory)
 COUNT_WINDOWS = [7, 30, 90, 365]
 B_VALUE_WINDOWS = [90, 365]
 MC_CORRECTION = 0.2            # MAXC + 0.2 (Wiemer & Wyss, 2000)
@@ -217,12 +248,8 @@ def decayed_cumulative_sum(daily_values, half_life_days):
     apart still share almost all the same events."""
     decay_factor = 0.5 ** (1.0 / half_life_days)
     values = np.asarray(daily_values, dtype=float)
-    decayed = np.empty(len(values))
-    running = 0.0
-    for i, v in enumerate(values):
-        running = v + decay_factor * running
-        decayed[i] = running
-    return decayed
+    # first-order IIR filter y[t] = x[t] + decay_factor * y[t-1] (same recursion, vectorised)
+    return lfilter([1.0], [1.0, -decay_factor], values)
 
 
 def compute_neighbor_decay_activity(df, active_cells, all_days, half_life_days):
@@ -271,20 +298,74 @@ def magnitude_quantile(b_value, base_mag, exceed_prob):
     return base_mag - np.log10(np.asarray(exceed_prob)) / np.asarray(b_value)
 
 
+def active_cell_table(df, static_end, min_events=MIN_EVENTS_PER_CELL):
+    """Causal active-cell rule (see docstring "Spatial grid"). df needs
+    time / mag / cell_lat_floor / cell_lon_floor. static_end: tz-aware
+    timestamp, exclusive (start of the day after the training period).
+    Returns one row per cell with
+      kind       "static" (>= min_events before static_end) or "joined"
+      entry_day  NaT for static cells; otherwise the day the cell's
+                 cumulative count reached min_events (rows start there)
+      mc_cell    MAXC completeness from events before static_end (static)
+                 or up to and including entry_day (joined) - never later
+                 events."""
+    df = df.sort_values("time")
+    keys = ["cell_lat_floor", "cell_lon_floor"]
+    static = df[df["time"] < static_end]
+    static_counts = static.groupby(keys).size()
+    static_cells = set(static_counts[static_counts >= min_events].index)
+    rows = []
+    for (clat, clon), mags in static.groupby(keys)["mag"]:
+        if (clat, clon) in static_cells:
+            rows.append({"cell_lat_floor": clat, "cell_lon_floor": clon, "kind": "static", "entry_day": pd.NaT,
+                         "mc_cell": maxc_completeness_magnitude(mags.to_numpy()),
+                         "n_events_at_entry": int(len(mags))})
+    all_counts = df.groupby(keys).size()
+    for clat, clon in all_counts[all_counts >= min_events].index:
+        if (clat, clon) in static_cells:
+            continue
+        g = df[(df["cell_lat_floor"] == clat) & (df["cell_lon_floor"] == clon)]
+        entry_day = g["time"].iloc[min_events - 1].floor("D")
+        upto = g[g["time"] < entry_day + pd.Timedelta(days=1)]
+        rows.append({"cell_lat_floor": clat, "cell_lon_floor": clon, "kind": "joined", "entry_day": entry_day,
+                     "mc_cell": maxc_completeness_magnitude(upto["mag"].to_numpy()),
+                     "n_events_at_entry": int(len(upto))})
+    out = pd.DataFrame(rows, columns=["cell_lat_floor", "cell_lon_floor", "kind", "entry_day", "mc_cell",
+                                      "n_events_at_entry"])
+    out["entry_day"] = pd.to_datetime(out["entry_day"], utc=True)
+    out["cell_lat"] = out["cell_lat_floor"] + 0.5
+    out["cell_lon"] = out["cell_lon_floor"] + 0.5
+    return out.sort_values(keys).reset_index(drop=True)
+
+
 def maxc_completeness_magnitude(mags):
     """Maximum-curvature estimate of the completeness magnitude Mc for one cell,
     computed once from its full history (Wiemer & Wyss, 2000), + the standard
     +0.2 correction for the MAXC method's tendency to underestimate Mc."""
     rounded = np.round(mags / 0.1) * 0.1
     mode = pd.Series(rounded).value_counts().idxmax()
-    return float(mode) + MC_CORRECTION
+    return round(float(mode) + MC_CORRECTION, 2)
 
 
 def compute_cell_features(g, all_days, mc_cell, mag_threshold):
     """g: this cell's raw events (rows), already filtered to this cell.
-    Returns a fully-populated daily feature frame for this one cell."""
+    Returns a fully-populated daily feature frame for this one cell over
+    `all_days`.
+
+    `all_days` may start after the cell's first event (the live dashboard
+    passes only the last ~400 days, to avoid recomputing 26 years of daily
+    history per request). Expanding quantities (historical_event_count,
+    days_since_last_event) are then offset by the events before
+    all_days[0], so they come out identical. Trailing windows (<= 365 days)
+    and the exponential decays (half-life <= 10 days: weight < 1e-10 after
+    a year) are exact as long as all_days starts >= 1 year before the rows
+    actually used."""
     g = g.copy()
     g["day"] = g["time"].dt.floor("D")
+    before = g[g["day"] < all_days[0]]
+    prior_count = float(len(before))
+    prior_last_day = before["day"].max() if len(before) else pd.NaT
+    g = g[g["day"] >= all_days[0]]
     g["energy"] = energy_joules(g["mag"])
     g["is_qualifying_for_b"] = g["mag"] >= mc_cell
     g["is_significant"] = (g["mag"] >= mag_threshold).astype(int)
@@ -333,11 +414,14 @@ def compute_cell_features(g, all_days, mc_cell, mag_threshold):
     # days since last event in cell (inter-event-time proxy)
     had_event = daily["count"] > 0
     last_event_day = pd.Series(np.where(had_event, all_days, pd.NaT), index=all_days)
-    last_event_day = pd.to_datetime(last_event_day).ffill()
+    last_event_day = pd.to_datetime(last_event_day, utc=True)
+    if pd.notna(prior_last_day):
+        last_event_day.iloc[0] = last_event_day.iloc[0] if had_event.iloc[0] else prior_last_day
+    last_event_day = last_event_day.ffill()
     out["days_since_last_event"] = (all_days - last_event_day).dt.days.astype("float")
 
     # historical event count as of day t (expanding, inclusive) -> cell "maturity"
-    out["historical_event_count"] = daily["count"].expanding().sum()
+    out["historical_event_count"] = prior_count + daily["count"].cumsum()
 
     # Multi-horizon labels: target_h{d} = 1 if >=1 significant event occurs
     # during (day, day+d], for every d in 1..FORECAST_HORIZON_DAYS - see the
@@ -355,12 +439,18 @@ def compute_cell_features(g, all_days, mc_cell, mag_threshold):
 def main():
     p = argparse.ArgumentParser(description="Feature engineering + spatio-temporal target labeling (stage 04).")
     p.add_argument("--input", type=str, default="../outputs/03_processed/03_cleaned_catalog.csv")
-    p.add_argument("--output", type=str, default="../outputs/04_features/04_feature_matrix.csv")
+    p.add_argument("--output", type=str, default=common.FEATURE_MATRIX_PATH)
     p.add_argument("--dictionary", type=str, default="../outputs/04_features/04_data_dictionary.csv")
     p.add_argument("--report", type=str, default="../outputs/04_features/04_feature_engineering_report.json")
+    p.add_argument("--active-cells", type=str, default="../outputs/04_features/04_active_cells.csv")
+    p.add_argument("--origin-stride", type=int, default=ORIGIN_STRIDE_DAYS,
+                   help="Emit an origin row every N days (default 1 = daily).")
     p.add_argument("--mag-threshold", type=float, default=4.5,
                    help="Magnitude threshold defining a 'significant' event for the label. Default 4.5.")
     p.add_argument("--min-events-per-cell", type=int, default=MIN_EVENTS_PER_CELL)
+    p.add_argument("--static-end", type=str, default=str(common.TRAIN_END.date()),
+                   help="Only events up to this date choose the active cells and each cell's Mc "
+                        "(default: end of the training period, common.TRAIN_END).")
     args = p.parse_args()
 
     in_path = Path(args.input)
@@ -370,19 +460,24 @@ def main():
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
     print(f"Loading {in_path} ...")
-    df = pd.read_csv(in_path)
+    df = pd.read_csv(in_path, usecols=["time", "latitude", "longitude", "depth", "mag"])
     df["time"] = pd.to_datetime(df["time"], format="mixed", utc=True)
     print(f"Loaded {len(df):,} rows, {df['time'].min()} -> {df['time'].max()}")
 
     df["cell_lat_floor"] = np.floor(df["latitude"]).astype(int)
     df["cell_lon_floor"] = np.floor(df["longitude"]).astype(int)
 
-    cell_counts = df.groupby(["cell_lat_floor", "cell_lon_floor"]).size()
-    active_cells = cell_counts[cell_counts >= args.min_events_per_cell].index
+    static_end = pd.Timestamp(args.static_end, tz="UTC") + pd.Timedelta(days=1)
+    cells_tbl = active_cell_table(df, static_end, args.min_events_per_cell)
+    active_cells = pd.MultiIndex.from_frame(cells_tbl[["cell_lat_floor", "cell_lon_floor"]])
     n_active = len(active_cells)
-    coverage_pct = 100 * cell_counts[active_cells].sum() / len(df)
-    print(f"Active cells (>= {args.min_events_per_cell} events, {GRID_SIZE_DEG} deg grid): "
-          f"{n_active} / {len(cell_counts)} cells, covering {coverage_pct:.1f}% of events")
+    n_static = int((cells_tbl["kind"] == "static").sum())
+    cell_counts = df.groupby(["cell_lat_floor", "cell_lon_floor"]).size()
+    coverage_pct = coverage_full_pct = 100 * cell_counts.reindex(active_cells).fillna(0).sum() / len(df)
+    print(f"Active cells (>= {args.min_events_per_cell} events, causal entry, {GRID_SIZE_DEG} deg grid): "
+          f"{n_active} / {len(cell_counts)} cells - {n_static} active by {args.static_end}, "
+          f"{n_active - n_static} joined later on the day they reached {args.min_events_per_cell} events; "
+          f"covering {coverage_pct:.1f}% of all events")
 
     df_active = df.set_index(["cell_lat_floor", "cell_lon_floor"])
     df_active = df_active.loc[df_active.index.isin(active_cells)].reset_index()
@@ -394,57 +489,8 @@ def main():
           f"Moore 8-neighborhood) - uses the FULL catalog, not just active cells...")
     neighbor_activity = compute_neighbor_decay_activity(df, active_cells, all_days, NEIGHBOR_DECAY_HALF_LIFE_DAYS)
 
-    frames = []
-    mc_report = {}
-    for i, (clat, clon) in enumerate(active_cells):
-        g = df_active[(df_active["cell_lat_floor"] == clat) & (df_active["cell_lon_floor"] == clon)]
-        mc_cell = maxc_completeness_magnitude(g["mag"].values)
-        mc_report[f"{clat}_{clon}"] = mc_cell
-        feats = compute_cell_features(g, all_days, mc_cell, args.mag_threshold)
-        feats["cell_lat"] = clat + 0.5
-        feats["cell_lon"] = clon + 0.5
-        feats["mc_cell"] = mc_cell
-        feats[f"neighbor_decay_count_hl{NEIGHBOR_DECAY_HALF_LIFE_DAYS}d"] = neighbor_activity[(clat, clon)]
-        frames.append(feats)
-        if (i + 1) % 100 == 0 or (i + 1) == n_active:
-            print(f"  processed {i + 1}/{n_active} active cells")
-
-    full = pd.concat(frames, axis=0)
-    full.index.name = "day"
-    full = full.reset_index()
-
-    before = len(full)
-    full = full[full["historical_event_count"] >= WARMUP_MIN_EVENTS]
-    dropped_warmup = before - len(full)
-
-    # Drop based on the LONGEST horizon's label (target_h{FORECAST_HORIZON_DAYS}):
-    # if that one is non-NaN, every shorter horizon's label is guaranteed
-    # non-NaN too (it needs fewer future days), so this is exactly as
-    # restrictive as the old single-window dropna and drops the same rows.
-    target_cols = [f"target_h{d}" for d in range(1, FORECAST_HORIZON_DAYS + 1)]
-    before = len(full)
-    full = full.dropna(subset=[f"target_h{FORECAST_HORIZON_DAYS}"])
-    dropped_no_label = before - len(full)
-
-    full["day_of_year"] = full["day"].dt.dayofyear
-    full["doy_sin"] = np.sin(2 * np.pi * full["day_of_year"] / 365.25)
-    full["doy_cos"] = np.cos(2 * np.pi * full["day_of_year"] / 365.25)
-    full = full.drop(columns=["day_of_year"])
-
-    # Expand each (cell, day) row into FORECAST_HORIZON_DAYS rows, one per
-    # horizon_day - see module docstring's "Forecast horizon" section. This
-    # is what lets a single trained model be asked "risk by tomorrow?" and
-    # "risk by day 7?" as two genuinely different questions instead of only
-    # ever having one fixed-window answer.
-    id_cols = [c for c in full.columns if c not in target_cols]
-    full = full.melt(id_vars=id_cols, value_vars=target_cols,
-                      var_name="horizon_day", value_name="target")
-    full["horizon_day"] = full["horizon_day"].str.replace("target_h", "", regex=False).astype(int)
-    full["target"] = (full["target"] > 0).astype(int)
-
-    full = full.sort_values(["day", "horizon_day", "cell_lat", "cell_lon"]).reset_index(drop=True)
-
-    ordered_cols = ["day", "horizon_day", "cell_lat", "cell_lon", "mc_cell", "historical_event_count",
+    target_cols = common.TARGET_COLS
+    ordered_cols = ["day", "cell_lat", "cell_lon", "mc_cell", "historical_event_count",
                     "days_since_last_event"]
     for w in COUNT_WINDOWS:
         ordered_cols += [f"rolling_count_{w}d", f"rolling_mean_mag_{w}d",
@@ -454,35 +500,97 @@ def main():
     ordered_cols += [f"neighbor_decay_count_hl{NEIGHBOR_DECAY_HALF_LIFE_DAYS}d"]
     for w in B_VALUE_WINDOWS:
         ordered_cols += [f"b_value_{w}d", f"b_value_{w}d_n_events"]
-    ordered_cols += ["doy_sin", "doy_cos", "target"]
-    full = full[ordered_cols]
+    ordered_cols += ["doy_sin", "doy_cos"] + target_cols
 
-    pos_rate = full["target"].mean()
-    pos_rate_by_horizon = full.groupby("horizon_day")["target"].mean().round(4).to_dict()
-    print(f"\nFeature matrix: {len(full):,} rows x {len(full.columns)} columns "
-          f"({FORECAST_HORIZON_DAYS} horizon_day rows per (cell, day))")
-    print(f"Dropped {dropped_warmup:,} rows in per-cell warm-up (< {WARMUP_MIN_EVENTS} prior events)")
-    print(f"Dropped {dropped_no_label:,} (cell, day) rows with no complete {FORECAST_HORIZON_DAYS}-day future window")
+    origin_ok = ((all_days - STRIDE_EPOCH).days % args.origin_stride) == 0
+    print(f"Origin days: every {args.origin_stride} day(s) -> {int(origin_ok.sum())} of {len(all_days)} days")
+
+    writer = None
+    batch = []
+    mc_report = {}
+    n_rows = 0
+    n_nan = pd.Series(0, index=ordered_cols, dtype="int64")
+    n_pos = pd.Series(0, index=target_cols, dtype="int64")
+    dropped_warmup = dropped_no_label = 0
+    first_day, last_day = pd.Timestamp.max.tz_localize("UTC"), pd.Timestamp.min.tz_localize("UTC")
+
+    def flush(batch, writer):
+        part = pd.concat(batch, axis=0, ignore_index=True)
+        table = pa.Table.from_pandas(part, preserve_index=False)
+        if writer is None:
+            writer = pq.ParquetWriter(out_path, table.schema, compression="zstd")
+        writer.write_table(table)
+        return writer
+
+    for i, cell in enumerate(cells_tbl.itertuples(index=False)):
+        clat, clon, mc_cell = cell.cell_lat_floor, cell.cell_lon_floor, cell.mc_cell
+        in_cell = (df_active["cell_lat_floor"] == clat) & (df_active["cell_lon_floor"] == clon)
+        g = df_active[in_cell]
+        mc_report[f"{clat}_{clon}"] = mc_cell
+        feats = compute_cell_features(g, all_days, mc_cell, args.mag_threshold)
+        feats["cell_lat"] = clat + 0.5
+        feats["cell_lon"] = clon + 0.5
+        feats["mc_cell"] = mc_cell
+        feats[f"neighbor_decay_count_hl{NEIGHBOR_DECAY_HALF_LIFE_DAYS}d"] = neighbor_activity[(clat, clon)]
+
+        feats = feats[origin_ok]
+        if pd.notna(cell.entry_day):   # joined after training: no rows before entry
+            feats = feats[feats.index >= cell.entry_day]
+        warm = feats["historical_event_count"] >= WARMUP_MIN_EVENTS
+        dropped_warmup += int((~warm).sum())
+        feats = feats[warm]
+        # Drop based on the LONGEST horizon's label: if target_h7 is known,
+        # every shorter horizon's label is too (it needs fewer future days).
+        labelled = feats[f"target_h{FORECAST_HORIZON_DAYS}"].notna()
+        dropped_no_label += int((~labelled).sum())
+        feats = feats[labelled]
+
+        feats.index.name = "day"
+        feats = feats.reset_index()
+        doy = feats["day"].dt.dayofyear
+        feats["doy_sin"] = np.sin(2 * np.pi * doy / 365.25)
+        feats["doy_cos"] = np.cos(2 * np.pi * doy / 365.25)
+        for c in target_cols:
+            feats[c] = (feats[c] > 0).astype(np.int8)
+        feats = feats[ordered_cols]
+        float_cols = [c for c in ordered_cols if c not in ["day"] + target_cols]
+        feats[float_cols] = feats[float_cols].astype(np.float32)
+
+        if len(feats):
+            first_day = min(first_day, feats["day"].min())
+            last_day = max(last_day, feats["day"].max())
+        n_rows += len(feats)
+        n_nan += feats.isna().sum()
+        n_pos += feats[target_cols].sum()
+        batch.append(feats)
+        if len(batch) == CELLS_PER_WRITE or (i + 1) == n_active:
+            writer = flush(batch, writer)
+            batch = []
+            print(f"  processed {i + 1}/{n_active} active cells ({n_rows:,} rows so far)")
+    writer.close()
+
+    cells_out = cells_tbl
+    cells_out.to_csv(args.active_cells, index=False)
+    print(f"Active-cell list written to: {Path(args.active_cells).resolve()}")
+
+    pos_rate_by_horizon = {h: round(float(n_pos[f"target_h{h}"] / n_rows), 4) for h in common.HORIZONS}
+    pos_rate = float(n_pos.sum() / (n_rows * len(common.HORIZONS)))
+    print(f"\nFeature matrix: {n_rows:,} (cell, origin day) rows x {len(ordered_cols)} columns "
+          f"({len(target_cols)} label columns, one per horizon_day)")
+    print(f"Dropped {dropped_warmup:,} origin rows in per-cell warm-up (< {WARMUP_MIN_EVENTS} prior events)")
+    print(f"Dropped {dropped_no_label:,} origin rows with no complete {FORECAST_HORIZON_DAYS}-day future window")
     print(f"Target positive rate (M>={args.mag_threshold}+ event by horizon_day, averaged over all horizons): "
-          f"{pos_rate:.4f} ({int(full['target'].sum()):,} positive / {len(full):,} total)")
+          f"{pos_rate:.4f}")
     print(f"Positive rate BY horizon_day (should increase with horizon_day - longer window, more chances): "
           f"{pos_rate_by_horizon}")
-
-    nan_report = full.isna().mean().sort_values(ascending=False)
+    nan_report = (n_nan / n_rows).sort_values(ascending=False)
     print("\nNaN rate per column (b-values are NaN where the cell has too few qualifying events):")
     print(nan_report[nan_report > 0].round(4).to_string())
-
-    full.to_csv(out_path, index=False)
     print(f"\nFeature matrix written to: {out_path.resolve()}")
 
     # --- data dictionary -----------------------------------------------------
     descriptions = {
         "day": "Forecast origin date (UTC midnight). Features use data through end of this day; target looks forward.",
-        "horizon_day": (
-            f"Forecast horizon in days, 1..{FORECAST_HORIZON_DAYS}. Each (cell, day) origin row is repeated "
-            f"once per horizon_day so a single model can be asked about different lookout windows "
-            f"(risk by tomorrow vs. risk by day {FORECAST_HORIZON_DAYS}) instead of only ever answering one "
-            f"fixed-length window. Treated as an ordinary numeric input feature by stage 05."),
         "cell_lat": f"Latitude of the {GRID_SIZE_DEG} deg grid cell centroid.",
         "cell_lon": f"Longitude of the {GRID_SIZE_DEG} deg grid cell centroid.",
         "mc_cell": "Per-cell magnitude of completeness (MAXC + 0.2 correction), static, computed from full cell history.",
@@ -490,8 +598,11 @@ def main():
         "days_since_last_event": "Days since the most recent event in this cell, as of day t (inter-event-time proxy).",
         "doy_sin": "sin(2*pi*day_of_year/365.25) - cyclical seasonal encoding.",
         "doy_cos": "cos(2*pi*day_of_year/365.25) - cyclical seasonal encoding.",
-        "target": f"1 if >=1 event with magnitude >= {args.mag_threshold} occurs in this cell during (day t, day t+horizon_day]; else 0.",
     }
+    for h in common.HORIZONS:
+        descriptions[f"target_h{h}"] = (
+            f"1 if >=1 event with magnitude >= {args.mag_threshold} occurs in this cell during (day t, day t+{h}]; "
+            f"else 0. Stages 05/06 expand these into (features, horizon_day={h}) -> label examples.")
     for w in COUNT_WINDOWS:
         descriptions[f"rolling_count_{w}d"] = f"Count of events in this cell in the trailing {w}-day window ending on day t (inclusive) - seismicity rate."
         descriptions[f"rolling_mean_mag_{w}d"] = f"Mean magnitude of events in this cell in the trailing {w}-day window. NaN if no events in the window."
@@ -517,11 +628,11 @@ def main():
         f"that cell_lat/cell_lon alone, used only as a static coordinate, cannot represent.")
 
     dict_rows = []
-    for col in full.columns:
+    for col in ordered_cols:
         dict_rows.append({
             "column": col,
-            "dtype": str(full[col].dtype),
-            "pct_missing": round(100 * full[col].isna().mean(), 3),
+            "dtype": "datetime64[UTC]" if col == "day" else ("int8" if col in target_cols else "float32"),
+            "pct_missing": round(100 * float(n_nan[col]) / n_rows, 3),
             "description": descriptions.get(col, ""),
         })
     dict_df = pd.DataFrame(dict_rows)
@@ -532,20 +643,29 @@ def main():
         "grid_size_deg": GRID_SIZE_DEG,
         "min_events_per_cell": args.min_events_per_cell,
         "n_active_cells": int(n_active),
+        "n_active_cells_by_static_end": n_static,
+        "n_cells_joined_after_static_end": int(n_active - n_static),
         "n_total_cells_with_any_event": int(len(cell_counts)),
         "active_cell_event_coverage_pct": round(float(coverage_pct), 2),
         "warmup_min_events": WARMUP_MIN_EVENTS,
         "forecast_horizon_days": FORECAST_HORIZON_DAYS,
         "mag_threshold": args.mag_threshold,
         "min_events_for_b_value": MIN_EVENTS_FOR_B,
+        "static_end": args.static_end,
+        "origin_stride_days": args.origin_stride,
+        "catalog_rows": int(len(df)),
+        "catalog_date_range": [str(df["time"].min()), str(df["time"].max())],
+        "active_cell_event_coverage_full_catalog_pct": round(float(coverage_full_pct), 2),
         "rows_dropped_warmup": int(dropped_warmup),
         "rows_dropped_no_label": int(dropped_no_label),
-        "final_row_count": int(len(full)),
-        "final_column_count": int(len(full.columns)),
+        "final_row_count": int(n_rows),
+        "final_row_count_long": int(n_rows * len(common.HORIZONS)),
+        "final_column_count": int(len(ordered_cols)),
         "target_positive_rate": round(float(pos_rate), 4),
         "target_positive_rate_by_horizon_day": {int(k): float(v) for k, v in pos_rate_by_horizon.items()},
-        "target_positive_count": int(full["target"].sum()),
-        "date_range": [str(full["day"].min()), str(full["day"].max())],
+        "target_positive_count": int(n_pos.sum()),
+        "target_positive_count_by_horizon_day": {int(h): int(n_pos[f"target_h{h}"]) for h in common.HORIZONS},
+        "date_range": [str(first_day), str(last_day)],
     }
     with open(report_path, "w", encoding="utf-8") as f:
         json.dump(report, f, indent=2)
