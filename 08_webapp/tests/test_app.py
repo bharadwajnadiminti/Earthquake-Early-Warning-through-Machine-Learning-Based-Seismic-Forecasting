@@ -18,6 +18,7 @@ import app as app_module
 import inference
 
 WEBAPP_DIR = Path(__file__).resolve().parent.parent
+BEST_COL = f"proba_{inference.BEST_MODEL_KEY}"   # the column app.py reads (the registry's best model)
 
 
 def test_alert_rule_is_a_probability_gain_over_the_average_cell():
@@ -28,11 +29,11 @@ def test_get_earth_quake_estimates_filters_none_and_low_probability(monkeypatch)
     # mean of the non-missing probabilities = (0.1 + 0.9 + 0.05 + 0.05) / 4
     # = 0.275, so the cutoff is 2 x 0.275 = 0.55
     fake_day_df = pd.DataFrame([
-        {"cell_lat": 1.5, "cell_lon": 2.5, "proba_xgboost": None},  # missing -> skipped
-        {"cell_lat": 3.5, "cell_lon": 4.5, "proba_xgboost": 0.1},   # below 0.55 -> skipped
-        {"cell_lat": 5.5, "cell_lon": 6.5, "proba_xgboost": 0.9},   # above 0.55 -> kept
-        {"cell_lat": 7.5, "cell_lon": 8.5, "proba_xgboost": 0.05},
-        {"cell_lat": 9.5, "cell_lon": 0.5, "proba_xgboost": 0.05},
+        {"cell_lat": 1.5, "cell_lon": 2.5, BEST_COL: None},  # missing -> skipped
+        {"cell_lat": 3.5, "cell_lon": 4.5, BEST_COL: 0.1},   # below 0.55 -> skipped
+        {"cell_lat": 5.5, "cell_lon": 6.5, BEST_COL: 0.9},   # above 0.55 -> kept
+        {"cell_lat": 7.5, "cell_lon": 8.5, BEST_COL: 0.05},
+        {"cell_lat": 9.5, "cell_lon": 0.5, BEST_COL: 0.05},
     ])
     fake_asof_date = "FAKE_ASOF"
     fake_horizon_end = "FAKE_HORIZON_END"
@@ -52,7 +53,7 @@ def test_get_earth_quake_estimates_filters_none_and_low_probability(monkeypatch)
 
 
 def test_get_earth_quake_estimates_all_missing_shows_nothing(monkeypatch):
-    fake_day_df = pd.DataFrame([{"cell_lat": 1.5, "cell_lon": 2.5, "proba_xgboost": None}])
+    fake_day_df = pd.DataFrame([{"cell_lat": 1.5, "cell_lon": 2.5, BEST_COL: None}])
     monkeypatch.setattr(app_module.inference, "get_forecast",
                         lambda horizon_day=1, force_refresh=False: (fake_day_df, "A", "B"))
     lat_lng, _, _ = app_module.get_earth_quake_estimates(1)

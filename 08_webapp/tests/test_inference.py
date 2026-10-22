@@ -30,7 +30,9 @@ import inference
 def test_module_constants():
     assert inference.FORECAST_HORIZON_DAYS == 7
     assert inference.MAG_THRESHOLD == 4.5
-    assert inference.BEST_MODEL_KEY == "xgboost"
+    # best = the registry's lowest validation log-loss (stage 05), never hard-coded
+    registry = json.loads((inference.MODELS_DIR / "05_model_registry.json").read_text())
+    assert inference.BEST_MODEL_KEY == min(registry, key=lambda k: registry[k]["val_log_loss"])
     assert inference.BEST_MODEL_KEY in inference.MODEL_KEYS
     assert inference.FEATURE_DISPLAY_COLS[0] == "historical_event_count"
 
@@ -48,14 +50,13 @@ def test_load_feature_engineering_module_exposes_expected_api():
     assert mod.MIN_EVENTS_PER_CELL == 50
 
 
-def test_model_artifacts_loaded_at_import_match_the_model_manifest():
+def test_model_artifacts_loaded_at_import_match_the_model_registry():
     # _load_model_artifacts() already ran once at import time against the
-    # real outputs/05_models/ - every model stage 05 trained on the current
-    # data (its 05_model_manifest.json) is loaded, and nothing else (stage 05
+    # real outputs/05_models/ - every model in stage 05's registry (models
+    # trained on the current data) is loaded, and nothing else (stage 05
     # moves models trained on other data to superseded/).
-    manifest = json.loads((inference.MODELS_DIR / "05_model_manifest.json").read_text())
-    assert set(inference._MODELS.keys()) == set(manifest) & set(inference.MODEL_KEYS)
-    assert "xgboost" in inference._MODELS
+    registry = json.loads((inference.MODELS_DIR / "05_model_registry.json").read_text())
+    assert set(inference._MODELS.keys()) == set(registry)
     assert len(inference._BASE_COLS) > 0
     assert len(inference._FEATURE_COLS) > len(inference._BASE_COLS)  # + _missing indicator cols
     assert len(inference._NAN_SOURCE_COLS) > 0
@@ -107,7 +108,8 @@ def test_predictions_are_calibrated_probabilities():
     # its average over all cells must sit near the real event rate (a few
     # percent), not near the ~0.25 the raw class-weighted scores averaged
     day_df, _, _ = inference.get_forecast(horizon_day=7)
-    assert 0.005 < day_df["proba_xgboost"].astype(float).mean() < 0.15
+    for key in inference.MODEL_KEYS:
+        assert 0.005 < day_df[f"proba_{key}"].astype(float).mean() < 0.15, key
 
 
 # ---------------------------------------------------------------------------
@@ -218,6 +220,17 @@ def test_predict_all_models_synthetic_rows():
         assert np.all((arr >= 0) & (arr <= 1))
 
 
+def test_predict_all_models_without_live_sequences_uses_quiet_windows(monkeypatch):
+    # before the first refresh there is no live activity sequence; the
+    # neural sequence models then read an all-quiet window instead of failing
+    monkeypatch.setitem(inference._cache, "sequences", None)
+    df = pd.DataFrame([{c: 1.0 for c in inference._BASE_COLS}])
+    df["horizon_day"] = [3]
+    assert inference._sequence_store().windows(df).sum() == 0
+    proba = inference._predict_all_models(df)
+    assert all(0 <= arr[0] <= 1 for arr in proba.values())
+
+
 # ---------------------------------------------------------------------------
 # get_forecast - cache lifecycle (reuses the session-warmed cache)
 # ---------------------------------------------------------------------------
@@ -298,14 +311,12 @@ def test_get_recent_significant_quakes_wider_window_has_at_least_as_many():
 def test_get_model_metrics():
     result = inference.get_model_metrics()
     assert set(result.keys()) == {"metrics", "best_model", "justification"}
-    assert result["best_model"] == "XGBoost"
+    # stage 06 and the dashboard pick the same model (lowest validation log-loss)
+    assert result["best_model"] == inference.MODEL_KEYS[inference.BEST_MODEL_KEY][0]
     assert isinstance(result["metrics"], dict)
     assert isinstance(result["justification"], str) and result["justification"]
 
 
 def test_model_display_names():
-    assert inference.model_display_names() == {
-        "adaboost_dt": "AdaBoost + Decision Tree",
-        "adaboost_rf": "AdaBoost + Random Forest",
-        "xgboost": "XGBoost",
-    }
+    registry = json.loads((inference.MODELS_DIR / "05_model_registry.json").read_text())
+    assert inference.model_display_names() == {k: e["display_name"] for k, e in registry.items()}

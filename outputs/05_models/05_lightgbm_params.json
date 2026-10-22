@@ -1,0 +1,18 @@
+{
+  "library": "lightgbm",
+  "kind": "cumulative",
+  "params": {
+    "num_leaves": 7,
+    "learning_rate": 0.06861803828810649,
+    "min_child_samples": 769,
+    "subsample": 0.9217443662451883,
+    "subsample_freq": 1,
+    "colsample_bytree": 0.7336908007776457,
+    "reg_lambda": 6.38198726557194,
+    "min_split_gain": 0.1,
+    "scale_pos_weight": 31.858161164900512
+  },
+  "n_estimators_used": 110,
+  "search_holdout_log_loss": 0.07902907979140532,
+  "search_holdout_pr_auc": 0.32996783474173036
+}

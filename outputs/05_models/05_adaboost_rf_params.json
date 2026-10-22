@@ -1,0 +1,11 @@
+{
+  "params": {
+    "n_estimators": 200,
+    "estimator__max_features": "sqrt",
+    "inner_rf": "15 trees, max_depth 4",
+    "class_weight": "balanced"
+  },
+  "sample_frac": 0.25,
+  "fit_examples": 215644,
+  "params_source": "earlier full GridSearchCV (outputs/05_models/superseded/)"
+}

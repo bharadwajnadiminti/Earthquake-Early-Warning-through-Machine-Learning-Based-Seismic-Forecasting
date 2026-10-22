@@ -19,8 +19,5 @@
   "val_positive_rate": 0.031834398224283106,
   "test_positive_rate": 0.03311192921933596,
   "purge_gap_days": 7,
-  "cv": "5 purged expanding-window day folds",
-  "training_examples": 862001,
-  "training_positive_examples": 26234,
-  "neg_rate": 1.0
+  "cv": "model search: fit on the first 75% of train days, scored on the purged last 25% (scripts/model_search.py)"
 }

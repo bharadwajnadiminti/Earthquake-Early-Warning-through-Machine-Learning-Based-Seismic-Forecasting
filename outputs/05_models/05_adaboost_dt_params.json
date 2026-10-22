@@ -1,0 +1,11 @@
+{
+  "params": {
+    "estimator__max_depth": 5,
+    "n_estimators": 200,
+    "learning_rate": 0.6,
+    "class_weight": "balanced"
+  },
+  "sample_frac": 0.25,
+  "fit_examples": 215644,
+  "params_source": "earlier full GridSearchCV (outputs/05_models/superseded/)"
+}

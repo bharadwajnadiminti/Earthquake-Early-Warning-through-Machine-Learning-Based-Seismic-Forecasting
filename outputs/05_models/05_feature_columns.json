@@ -31,6 +31,16 @@
     "b_value_90d_n_events",
     "b_value_365d",
     "b_value_365d_n_events",
+    "sig_count_7d",
+    "sig_count_30d",
+    "sig_count_365d",
+    "days_since_last_sig",
+    "sig_rate_hist",
+    "cell_hit_rate_h1",
+    "cell_hit_rate_h7",
+    "omori_rate_own",
+    "omori_rate_nb",
+    "mean_depth_365d",
     "doy_sin",
     "doy_cos",
     "rolling_mean_mag_7d_missing",
@@ -42,7 +52,11 @@
     "rolling_mean_mag_365d_missing",
     "rolling_max_mag_365d_missing",
     "b_value_90d_missing",
-    "b_value_365d_missing"
+    "b_value_365d_missing",
+    "days_since_last_sig_missing",
+    "cell_hit_rate_h1_missing",
+    "cell_hit_rate_h7_missing",
+    "mean_depth_365d_missing"
   ],
   "base_columns": [
     "cell_lat",
@@ -75,6 +89,16 @@
     "b_value_90d_n_events",
     "b_value_365d",
     "b_value_365d_n_events",
+    "sig_count_7d",
+    "sig_count_30d",
+    "sig_count_365d",
+    "days_since_last_sig",
+    "sig_rate_hist",
+    "cell_hit_rate_h1",
+    "cell_hit_rate_h7",
+    "omori_rate_own",
+    "omori_rate_nb",
+    "mean_depth_365d",
     "doy_sin",
     "doy_cos"
   ],
@@ -88,7 +112,11 @@
     "rolling_mean_mag_365d",
     "rolling_max_mag_365d",
     "b_value_90d",
-    "b_value_365d"
+    "b_value_365d",
+    "days_since_last_sig",
+    "cell_hit_rate_h1",
+    "cell_hit_rate_h7",
+    "mean_depth_365d"
   ],
   "layout": "wide (see scripts/common.py)"
 }

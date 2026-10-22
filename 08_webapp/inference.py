@@ -61,6 +61,13 @@ of daily history is recomputed per refresh (the longest trailing window is
 365 days; compute_cell_features offsets the expanding counts by the events
 before that window).
 
+Models: every model in stage 05's registry (05_model_registry.json -
+boosted trees, AdaBoost, Keras neural nets), predicted through
+scripts/model_registry.py, the same code stage 06 scores; the "best" model
+is the registry's lowest validation log-loss. The neural sequence models
+read each cell's last 30 days of activity, built live with stage 04's
+daily_sequence_array.
+
 Input:  ../outputs/03_processed/03_cleaned_catalog.csv (stage 03 output)
         ../outputs/05_models/05_feature_columns.json, 05_imputer.pkl,
         05_model_{adaboost_dt,adaboost_rf,xgboost}.pkl,
@@ -86,17 +93,11 @@ MODELS_DIR = ROOT / "outputs" / "05_models"
 METRICS_DIR = ROOT / "outputs" / "06_metrics"
 LIVE_LOOKBACK_DAYS = 400   # >= the longest trailing window (365d) plus a margin for the decays
 
-MODEL_KEYS = {
-    "adaboost_dt": ("AdaBoost + Decision Tree", "05_model_adaboost_dt.pkl"),
-    "adaboost_rf": ("AdaBoost + Random Forest", "05_model_adaboost_rf.pkl"),
-    "xgboost": ("XGBoost", "05_model_xgboost.pkl"),
-}
-BEST_MODEL_KEY = "xgboost"
-
 FEATURE_DISPLAY_COLS = [
     "historical_event_count", "days_since_last_event",
     "rolling_count_7d", "rolling_count_30d", "rolling_count_90d",
     "rolling_max_mag_365d", "mc_cell", "b_value_90d", "b_value_365d",
+    "sig_count_30d", "days_since_last_sig", "cell_hit_rate_h7", "omori_rate_own",
 ]
 
 
@@ -120,6 +121,11 @@ def _load_feature_engineering_module():
 _feat_mod = _load_feature_engineering_module()
 _calibration = _load_script_module("calibration.py", "stage05_calibration")
 import common as _common  # noqa: E402 (scripts/ is on sys.path after the loads above)
+import model_registry as _registry  # noqa: E402
+
+_REGISTRY = _registry.read_registry(MODELS_DIR)
+MODEL_KEYS = {k: (e["display_name"], e["file"]) for k, e in _REGISTRY.items()}
+BEST_MODEL_KEY = _registry.best_key(_REGISTRY)
 FORECAST_HORIZON_DAYS = _feat_mod.FORECAST_HORIZON_DAYS  # max horizon_day (7)
 MAG_THRESHOLD = 4.5
 
@@ -154,7 +160,7 @@ def _compute_live_features(min_events_per_cell=None, n_lookback_days=1):
     mag_threshold = MAG_THRESHOLD
 
     catalog_path = PROCESSED_DIR / "03_cleaned_catalog.csv"
-    df = pd.read_csv(catalog_path, usecols=["time", "latitude", "longitude", "mag"])
+    df = pd.read_csv(catalog_path, usecols=["time", "latitude", "longitude", "depth", "mag"])
     df["time"] = pd.to_datetime(df["time"], format="mixed", utc=True)
 
     df["cell_lat_floor"] = np.floor(df["latitude"]).astype(int)
@@ -184,13 +190,16 @@ def _compute_live_features(min_events_per_cell=None, n_lookback_days=1):
         df, active_cells, all_days, _feat_mod.NEIGHBOR_DECAY_HALF_LIFE_DAYS
     )
     neighbor_col = f"neighbor_decay_count_hl{_feat_mod.NEIGHBOR_DECAY_HALF_LIFE_DAYS}d"
+    neighbor_omori = _feat_mod.compute_neighbor_omori(df, active_cells, all_days)
+    history_start = df["time"].dt.floor("D").min()
 
     rows = []
     for clat, clon in active_cells:
         g = df_active[(df_active["cell_lat_floor"] == clat) & (df_active["cell_lon_floor"] == clon)]
         mc_cell = mc_by_cell[(clat, clon)]
-        feats = _feat_mod.compute_cell_features(g, all_days, mc_cell, mag_threshold)
+        feats = _feat_mod.compute_cell_features(g, all_days, mc_cell, mag_threshold, history_start=history_start)
         feats[neighbor_col] = neighbor_activity[(clat, clon)]
+        feats["omori_rate_nb"] = neighbor_omori[(clat, clon)]
         recent = feats.tail(n_lookback_days).copy()
         recent["day"] = recent.index
         recent["cell_lat"] = clat + 0.5
@@ -203,6 +212,8 @@ def _compute_live_features(min_events_per_cell=None, n_lookback_days=1):
     live["doy_sin"] = np.sin(2 * np.pi * doy / 365.25)
     live["doy_cos"] = np.cos(2 * np.pi * doy / 365.25)
     live = live.reset_index(drop=True)
+    seq = _feat_mod.daily_sequence_array(df, list(active_cells), all_days, mag_threshold)
+    _cache["sequences"] = (seq, all_days[0], [a + 0.5 for a, _ in active_cells], [b + 0.5 for _, b in active_cells])
     return live, asof_date
 
 
@@ -257,7 +268,7 @@ def _check_model_matches_schema(key, model, feature_cols):
     extra = [c for c in fitted_on if c not in set(feature_cols)]
     if missing or extra:
         raise RuntimeError(
-            f"Model '{key}' ({MODEL_KEYS[key][1]}) was trained on a different feature set than "
+            f"Model '{key}' ({MODEL_KEYS.get(key, (None, key))[1]}) was trained on a different feature set than "
             f"05_feature_columns.json declares.\n"
             f"  Declared but not in the model: {missing}\n"
             f"  In the model but not declared: {extra}\n"
@@ -282,7 +293,7 @@ def _load_model_artifacts():
     for key, (_, fname) in MODEL_KEYS.items():
         path = MODELS_DIR / fname
         if path.exists():
-            model = joblib.load(path)
+            model = _registry.load_model(MODELS_DIR, _REGISTRY[key]) if key in _REGISTRY else joblib.load(path)
             _check_model_matches_schema(key, model, feature_cols)
             models[key] = model
     return feature_cols, base_cols, nan_source_cols, imputer, models
@@ -304,22 +315,40 @@ _FEATURE_COLS, _BASE_COLS, _NAN_SOURCE_COLS, _IMPUTER, _MODELS = _load_model_art
 _CALIBRATORS = _load_calibrators()
 
 
-def _predict_all_models(live_df):
-    """Exact same preprocessing as stage 06 (missing-indicator + median
-    impute, fit on train only, column order from 05_feature_columns.json),
-    then predict_proba with every loaded model, then that model's
-    calibration map (see module docstring)."""
-    X = live_df[_BASE_COLS].copy()
-    for c in _NAN_SOURCE_COLS:
-        X[f"{c}_missing"] = X[c].isna().astype(np.int8)
-    X[_BASE_COLS] = _IMPUTER.transform(X[_BASE_COLS]).astype(np.float32)
-    X["horizon_day"] = live_df["horizon_day"].to_numpy()
-    X = X[_FEATURE_COLS]
+class _ZeroSequences:
+    """Stand-in sequence store for rows with no live activity history
+    (e.g. hand-built rows): every day of the window is quiet."""
 
+    def windows(self, wide):
+        import deep_models
+        return np.zeros((len(wide), deep_models.SEQ_DAYS, len(deep_models.SEQ_CHANNELS)), dtype=np.float32)
+
+
+def _sequence_store():
+    seq = _cache.get("sequences")
+    if seq is None:
+        return _ZeroSequences()
+    import deep_models
+    arr, day0, lat, lon = seq
+    return deep_models.SequenceStore(arr=arr, day0=day0, cell_lat=lat, cell_lon=lon)
+
+
+def _predict_all_models(live_df):
+    """Every registered model's CALIBRATED P(event by horizon_day) for each
+    row of live_df (which carries a horizon_day column): the model predicts
+    all 7 horizons for the row's features through scripts/model_registry.py
+    - exactly stage 06's code path (missing-indicator + median impute fit on
+    train, the model's horizon handling, its calibration map) - and the
+    row's own horizon is picked out."""
+    prep = (_BASE_COLS, _NAN_SOURCE_COLS, _IMPUTER, _FEATURE_COLS)
+    h_idx = live_df["horizon_day"].to_numpy().astype(int) - 1
+    store = _sequence_store() if any(e["kind"] == "multihorizon_nn" for e in _REGISTRY.values()) else None
     proba = {}
     for key, model in _MODELS.items():
-        raw = model.predict_proba(X)[:, 1]
-        proba[key] = _calibration.apply(_CALIBRATORS.get(key), raw, X["horizon_day"].to_numpy())
+        entry = _REGISTRY[key]
+        raw = _registry.predict_cumulative(entry, model, live_df, prep, store)
+        cal = _registry.calibrated(_CALIBRATORS.get(key), raw)
+        proba[key] = cal[np.arange(len(live_df)), h_idx]
     return proba
 
 

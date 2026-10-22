@@ -153,6 +153,31 @@ the full, authoritative column-by-column description. Categories:
   - Spatial:          cell centroid (lat/lon), per-cell completeness
                       magnitude (Mc), per-cell historical event count as of
                       day t (seismicity "maturity" of the cell).
+  - Target-magnitude history : the
+                      counts above are of ALL catalog events (M >= 2.5), so
+                      in dense regional networks they mostly measure
+                      network sensitivity. sig_count_{7,30,365}d,
+                      days_since_last_sig and sig_rate_hist count only
+                      target-magnitude (>= MAG_THRESHOLD) events.
+  - Cell priors:      cell_hit_rate_h1 / cell_hit_rate_h7 = the fraction of
+                      this cell's past days that were followed by a
+                      target event within 1 / 7 days - the cell's own
+                      climatological answer to the forecast question.
+                      Causal: a day's outcome only counts once its window
+                      has closed (day + h <= t), so no future information
+                      enters, and it can be computed live.
+  - Omori intensity:  omori_rate_own / omori_rate_nb = sum over the last
+                      year's M >= OMORI_M_REF events of
+                      10^(OMORI_ALPHA (M - OMORI_M_REF)) (dt + OMORI_C)^-OMORI_P
+                      in the cell / its 8 neighbours - the Omori-Utsu
+                      aftershock rate with Utsu productivity, i.e. the
+                      triggering term of an ETAS model. Fixed generic
+                      constants (alpha = 1, p = 1.1, c = 0.05 day), not
+                      fit to this data, so the feature carries no
+                      information from any split.
+  - Depth:            mean_depth_365d - deep (intermediate-depth) events
+                      produce far fewer aftershocks than shallow crustal
+                      ones.
   - Spatio-temporal:  neighbor_decay_count_hl3d - the same short-half-life
                       decay idea, but summed over the cell's 8 surrounding
                       1x1 degree cells (Moore neighborhood) rather than the
@@ -183,6 +208,7 @@ M6.1 in a 1-in-10 scenario" instead of a single point value. Used by
 
 Input:  ../outputs/03_processed/03_cleaned_catalog.csv
 Output: ../outputs/04_features/04_feature_matrix.parquet   (wide: one row per (cell, origin day))
+        ../outputs/04_features/04_daily_sequences.npz      (raw daily activity per cell, for the GRU model)
         ../outputs/04_features/04_active_cells.csv          (modelled cells + their Mc; read by the web app)
         ../outputs/04_features/04_data_dictionary.csv
         ../outputs/04_features/04_feature_engineering_report.json
@@ -230,6 +256,15 @@ DECAY_HALF_LIVES_DAYS = [3, 10]
 NEIGHBOR_DECAY_HALF_LIFE_DAYS = 3
 NEIGHBOR_OFFSETS = [(-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1)]
 
+# Target-magnitude history / cell priors / Omori intensity / depth (see docstring)
+SIG_COUNT_WINDOWS = [7, 30, 365]
+HIT_RATE_HORIZONS = [1, 7]
+OMORI_M_REF = 4.0              # events below this do not enter the Omori sum
+OMORI_ALPHA = 1.0              # Utsu productivity exponent (generic value)
+OMORI_P = 1.1                  # Omori-Utsu decay exponent (generic value)
+OMORI_C = 0.05                 # Omori-Utsu c, days
+OMORI_KERNEL_DAYS = 365
+
 
 def energy_joules(mag):
     # Gutenberg-Richter energy-magnitude relation (radiated seismic energy, joules)
@@ -250,6 +285,82 @@ def decayed_cumulative_sum(daily_values, half_life_days):
     values = np.asarray(daily_values, dtype=float)
     # first-order IIR filter y[t] = x[t] + decay_factor * y[t-1] (same recursion, vectorised)
     return lfilter([1.0], [1.0, -decay_factor], values)
+
+
+def omori_kernel(n_days=OMORI_KERNEL_DAYS):
+    """Weight of an event `lag` days before the origin day (event placed at
+    mid-day, origin at end of day): (lag + 0.5 + c)^-p."""
+    return (np.arange(n_days) + 0.5 + OMORI_C) ** (-OMORI_P)
+
+
+def omori_rate(daily_productivity):
+    """Causal convolution of a daily productivity series sum 10^(alpha (M -
+    M_ref)) with the Omori kernel: the aftershock-rate proxy at the end of
+    each day from the last OMORI_KERNEL_DAYS days' events."""
+    x = np.asarray(daily_productivity, dtype=float)
+    return np.convolve(x, omori_kernel())[:len(x)]
+
+
+def daily_productivity(events, all_days):
+    """Per-day sum of 10^(alpha (M - M_ref)) over events with M >= M_ref."""
+    ev = events[events["mag"] >= OMORI_M_REF]
+    w = 10.0 ** (OMORI_ALPHA * (ev["mag"] - OMORI_M_REF))
+    return w.groupby(ev["time"].dt.floor("D")).sum().reindex(all_days, fill_value=0.0).to_numpy()
+
+
+def compute_neighbor_omori(df, active_cells, all_days):
+    """{(cell_lat_floor, cell_lon_floor): omori_rate array} summed over each
+    active cell's 8 neighbours (Moore neighbourhood), from the full catalog -
+    same construction as compute_neighbor_decay_activity."""
+    candidate_cells = {(clat + dlat, clon + dlon) for clat, clon in active_cells for dlat, dlon in NEIGHBOR_OFFSETS}
+    by_cell = {}
+    strong = df[df["mag"] >= OMORI_M_REF]
+    for (clat, clon), g in strong.groupby(["cell_lat_floor", "cell_lon_floor"]):
+        if (clat, clon) in candidate_cells:
+            by_cell[(clat, clon)] = omori_rate(daily_productivity(g, all_days))
+    result = {}
+    for clat, clon in active_cells:
+        total = np.zeros(len(all_days))
+        for dlat, dlon in NEIGHBOR_OFFSETS:
+            series = by_cell.get((clat + dlat, clon + dlon))
+            if series is not None:
+                total += series
+        result[(clat, clon)] = total
+    return result
+
+
+def daily_sequence_array(df, active_cells, all_days, mag_threshold):
+    """(n_cells, n_days, 5) float32 array of raw daily activity per active
+    cell - log1p(event count), max magnitude (0 if none), target-magnitude
+    count, log10(1 + radiated energy), log1p(event count in the 8
+    neighbouring cells) - the input sequence of deep_models.py's GRU model.
+    Same channels as deep_models.SEQ_CHANNELS."""
+    day_index = pd.Series(np.arange(len(all_days)), index=all_days)
+    ev = df[(df["time"] >= all_days[0]) & (df["time"] < all_days[-1] + pd.Timedelta(days=1))].copy()
+    ev["d"] = day_index.reindex(ev["time"].dt.floor("D")).to_numpy()
+    ev["energy"] = energy_joules(ev["mag"])
+    ev["sig"] = (ev["mag"] >= mag_threshold).astype(float)
+    agg = ev.groupby(["cell_lat_floor", "cell_lon_floor", "d"]).agg(
+        n=("mag", "size"), mx=("mag", "max"), sig=("sig", "sum"), e=("energy", "sum"))
+    counts = {}
+    for (clat, clon, d), n in agg["n"].items():
+        counts.setdefault((clat, clon), {})[d] = n
+    arr = np.zeros((len(active_cells), len(all_days), 5), dtype=np.float32)
+    present = set(agg.index.droplevel(2))
+    for i, (clat, clon) in enumerate(active_cells):
+        if (clat, clon) in present:
+            sub = agg.loc[(clat, clon)]
+            d = sub.index.to_numpy()
+            arr[i, d, 0] = np.log1p(sub["n"].to_numpy())
+            arr[i, d, 1] = sub["mx"].to_numpy()
+            arr[i, d, 2] = sub["sig"].to_numpy()
+            arr[i, d, 3] = np.log10(1.0 + sub["e"].to_numpy())
+        nb = np.zeros(len(all_days))
+        for dlat, dlon in NEIGHBOR_OFFSETS:
+            for d, n in counts.get((clat + dlat, clon + dlon), {}).items():
+                nb[d] += n
+        arr[i, :, 4] = np.log1p(nb)
+    return arr
 
 
 def compute_neighbor_decay_activity(df, active_cells, all_days, half_life_days):
@@ -347,7 +458,7 @@ def maxc_completeness_magnitude(mags):
     return round(float(mode) + MC_CORRECTION, 2)
 
 
-def compute_cell_features(g, all_days, mc_cell, mag_threshold):
+def compute_cell_features(g, all_days, mc_cell, mag_threshold, history_start=None):
     """g: this cell's raw events (rows), already filtered to this cell.
     Returns a fully-populated daily feature frame for this one cell over
     `all_days`.
@@ -359,9 +470,17 @@ def compute_cell_features(g, all_days, mc_cell, mag_threshold):
     all_days[0], so they come out identical. Trailing windows (<= 365 days)
     and the exponential decays (half-life <= 10 days: weight < 1e-10 after
     a year) are exact as long as all_days starts >= 1 year before the rows
-    actually used."""
+    actually used.
+
+    `history_start` (default all_days[0]) is the first day of the catalog:
+    the target-magnitude history and cell priors (sig_*, cell_hit_rate_*)
+    are computed on one daily series from there, so they too come out
+    identical whatever window all_days covers."""
     g = g.copy()
     g["day"] = g["time"].dt.floor("D")
+    history_start = all_days[0] if history_start is None else history_start
+    hist_days = pd.date_range(min(history_start, all_days[0]), all_days[-1], freq="D", tz="UTC")
+    sig_hist = (g["mag"] >= mag_threshold).groupby(g["day"]).sum().reindex(hist_days, fill_value=0).astype(float)
     before = g[g["day"] < all_days[0]]
     prior_count = float(len(before))
     prior_last_day = before["day"].max() if len(before) else pd.NaT
@@ -379,9 +498,10 @@ def compute_cell_features(g, all_days, mc_cell, mag_threshold):
         qual_count=("is_qualifying_for_b", "sum"),
         qual_summag=("qual_mag", "sum"),
         sig_count=("is_significant", "sum"),
+        sum_depth=("depth", "sum"),
     )
     daily = daily.reindex(all_days)
-    for col in ["count", "sum_mag", "sum_energy", "qual_count", "qual_summag", "sig_count"]:
+    for col in ["count", "sum_mag", "sum_energy", "qual_count", "qual_summag", "sig_count", "sum_depth"]:
         daily[col] = daily[col].fillna(0.0)
     # max_mag stays NaN on no-event days (correct: "no max" is not 0)
 
@@ -423,6 +543,27 @@ def compute_cell_features(g, all_days, mc_cell, mag_threshold):
     # historical event count as of day t (expanding, inclusive) -> cell "maturity"
     out["historical_event_count"] = prior_count + daily["count"].cumsum()
 
+    # --- target-magnitude history, cell priors, Omori intensity, depth -------
+    for w in SIG_COUNT_WINDOWS:
+        out[f"sig_count_{w}d"] = sig_hist.rolling(w, min_periods=1).sum().reindex(all_days).to_numpy()
+    sig_days = pd.Series(np.where(sig_hist > 0, hist_days, pd.NaT), index=hist_days)
+    last_sig = pd.to_datetime(sig_days, utc=True).ffill()
+    out["days_since_last_sig"] = (hist_days - last_sig).dt.days.astype("float").reindex(all_days).to_numpy()
+    elapsed = np.arange(1, len(hist_days) + 1, dtype=float)
+    out["sig_rate_hist"] = pd.Series(sig_hist.cumsum().to_numpy() / elapsed, index=hist_days).reindex(all_days).to_numpy()
+    for h in HIT_RATE_HORIZONS:
+        # hit[d] = 1 if a target event falls in (d, d+h]; only known at day >= d+h,
+        # so the value usable on day t is the mean of hit[d] over d <= t-h
+        hit = sig_hist.rolling(h, min_periods=h).sum().shift(-h).gt(0).astype(float)
+        hit[sig_hist.rolling(h, min_periods=h).sum().shift(-h).isna()] = np.nan
+        known = hit.shift(h)
+        n_known = known.notna().cumsum()
+        rate = known.fillna(0).cumsum() / n_known.replace(0, np.nan)
+        out[f"cell_hit_rate_h{h}"] = rate.reindex(all_days).to_numpy()
+    out["omori_rate_own"] = omori_rate(daily_productivity(g, all_days))
+    out["mean_depth_365d"] = (daily["sum_depth"].rolling(365, min_periods=1).sum()
+                              / daily["count"].rolling(365, min_periods=1).sum().replace(0, np.nan))
+
     # Multi-horizon labels: target_h{d} = 1 if >=1 significant event occurs
     # during (day, day+d], for every d in 1..FORECAST_HORIZON_DAYS - see the
     # module docstring's "Forecast horizon" section for why (this replaces
@@ -443,6 +584,7 @@ def main():
     p.add_argument("--dictionary", type=str, default="../outputs/04_features/04_data_dictionary.csv")
     p.add_argument("--report", type=str, default="../outputs/04_features/04_feature_engineering_report.json")
     p.add_argument("--active-cells", type=str, default="../outputs/04_features/04_active_cells.csv")
+    p.add_argument("--sequences", type=str, default="../outputs/04_features/04_daily_sequences.npz")
     p.add_argument("--origin-stride", type=int, default=ORIGIN_STRIDE_DAYS,
                    help="Emit an origin row every N days (default 1 = daily).")
     p.add_argument("--mag-threshold", type=float, default=4.5,
@@ -488,6 +630,8 @@ def main():
     print(f"Computing neighbor-cell decayed activity (half-life {NEIGHBOR_DECAY_HALF_LIFE_DAYS}d, "
           f"Moore 8-neighborhood) - uses the FULL catalog, not just active cells...")
     neighbor_activity = compute_neighbor_decay_activity(df, active_cells, all_days, NEIGHBOR_DECAY_HALF_LIFE_DAYS)
+    print("Computing neighbor-cell Omori intensity (full catalog)...")
+    neighbor_omori = compute_neighbor_omori(df, active_cells, all_days)
 
     target_cols = common.TARGET_COLS
     ordered_cols = ["day", "cell_lat", "cell_lon", "mc_cell", "historical_event_count",
@@ -500,6 +644,10 @@ def main():
     ordered_cols += [f"neighbor_decay_count_hl{NEIGHBOR_DECAY_HALF_LIFE_DAYS}d"]
     for w in B_VALUE_WINDOWS:
         ordered_cols += [f"b_value_{w}d", f"b_value_{w}d_n_events"]
+    ordered_cols += [f"sig_count_{w}d" for w in SIG_COUNT_WINDOWS]
+    ordered_cols += ["days_since_last_sig", "sig_rate_hist"]
+    ordered_cols += [f"cell_hit_rate_h{h}" for h in HIT_RATE_HORIZONS]
+    ordered_cols += ["omori_rate_own", "omori_rate_nb", "mean_depth_365d"]
     ordered_cols += ["doy_sin", "doy_cos"] + target_cols
 
     origin_ok = ((all_days - STRIDE_EPOCH).days % args.origin_stride) == 0
@@ -527,11 +675,12 @@ def main():
         in_cell = (df_active["cell_lat_floor"] == clat) & (df_active["cell_lon_floor"] == clon)
         g = df_active[in_cell]
         mc_report[f"{clat}_{clon}"] = mc_cell
-        feats = compute_cell_features(g, all_days, mc_cell, args.mag_threshold)
+        feats = compute_cell_features(g, all_days, mc_cell, args.mag_threshold, history_start=all_days[0])
         feats["cell_lat"] = clat + 0.5
         feats["cell_lon"] = clon + 0.5
         feats["mc_cell"] = mc_cell
         feats[f"neighbor_decay_count_hl{NEIGHBOR_DECAY_HALF_LIFE_DAYS}d"] = neighbor_activity[(clat, clon)]
+        feats["omori_rate_nb"] = neighbor_omori[(clat, clon)]
 
         feats = feats[origin_ok]
         if pd.notna(cell.entry_day):   # joined after training: no rows before entry
@@ -572,6 +721,11 @@ def main():
     cells_out = cells_tbl
     cells_out.to_csv(args.active_cells, index=False)
     print(f"Active-cell list written to: {Path(args.active_cells).resolve()}")
+
+    seq = daily_sequence_array(df, list(active_cells), all_days, args.mag_threshold)
+    np.savez_compressed(args.sequences, arr=seq, day0=str(all_days[0].date()),
+                        cell_lat=cells_out["cell_lat"].to_numpy(), cell_lon=cells_out["cell_lon"].to_numpy())
+    print(f"Daily activity sequences {seq.shape} written to: {Path(args.sequences).resolve()}")
 
     pos_rate_by_horizon = {h: round(float(n_pos[f"target_h{h}"] / n_rows), 4) for h in common.HORIZONS}
     pos_rate = float(n_pos.sum() / (n_rows * len(common.HORIZONS)))
@@ -621,6 +775,23 @@ def main():
         descriptions[f"decay_log_energy_hl{hl}d"] = (
             f"log10(1 + exponentially recency-weighted running radiated-energy sum, half-life {hl} days) - "
             f"same decay idea as decay_count_hl{hl}d applied to energy instead of raw counts.")
+    for w in SIG_COUNT_WINDOWS:
+        descriptions[f"sig_count_{w}d"] = f"Count of events with magnitude >= {args.mag_threshold} in this cell in the trailing {w}-day window."
+    descriptions["days_since_last_sig"] = (f"Days since the last magnitude >= {args.mag_threshold} event in this cell "
+                                           f"(NaN if none since the catalog start).")
+    descriptions["sig_rate_hist"] = (f"Long-run rate of magnitude >= {args.mag_threshold} events per day in this cell, "
+                                     f"from the catalog start through day t (expanding).")
+    for h in HIT_RATE_HORIZONS:
+        descriptions[f"cell_hit_rate_h{h}"] = (
+            f"Cell prior: fraction of this cell's past days d that were followed by a magnitude >= "
+            f"{args.mag_threshold} event within (d, d+{h}], over days whose window had closed by day t "
+            f"(d + {h} <= t). The cell's own climatological answer to the horizon-{h} question.")
+    descriptions["omori_rate_own"] = (
+        f"Omori-Utsu aftershock-rate proxy at the end of day t: sum over this cell's events with M >= "
+        f"{OMORI_M_REF} in the last {OMORI_KERNEL_DAYS} days of 10^({OMORI_ALPHA}(M-{OMORI_M_REF})) * "
+        f"(days_elapsed + {OMORI_C})^-{OMORI_P}. Fixed generic constants (ETAS triggering term).")
+    descriptions["omori_rate_nb"] = "Same as omori_rate_own, summed over the 8 neighbouring 1x1 degree cells."
+    descriptions["mean_depth_365d"] = "Mean hypocentral depth (km) of this cell's events in the trailing 365 days."
     descriptions[f"neighbor_decay_count_hl{NEIGHBOR_DECAY_HALF_LIFE_DAYS}d"] = (
         f"Exponentially recency-weighted running event count (half-life {NEIGHBOR_DECAY_HALF_LIFE_DAYS} days), "
         f"summed over this cell's 8 surrounding 1x1 degree cells (Moore neighborhood) - NOT this cell's own "

@@ -22,7 +22,7 @@
   "rows_dropped_no_label": 2676,
   "final_row_count": 192736,
   "final_row_count_long": 1349152,
-  "final_column_count": 40,
+  "final_column_count": 50,
   "target_positive_rate": 0.0311,
   "target_positive_rate_by_horizon_day": {
     "1": 0.0109,

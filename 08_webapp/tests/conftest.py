@@ -47,14 +47,14 @@ def synthetic_catalog(tmp_path, monkeypatch):
     # at/above even the real pipeline's default MIN_EVENTS_PER_CELL (50).
     for d in range(50):
         rows.append({"time": (start + pd.Timedelta(days=d)).isoformat(),
-                      "latitude": 10.5, "longitude": 20.5, "mag": 2.0})
+                      "latitude": 10.5, "longitude": 20.5, "depth": 10.0, "mag": 2.0})
     # Cell B: floor(5, 5) -> 3 events. Above a low explicit threshold (2)
     # but below the real pipeline's default (50).
     for d in (0, 10, 20):
         rows.append({"time": (start + pd.Timedelta(days=d)).isoformat(),
-                      "latitude": 5.5, "longitude": 5.5, "mag": 2.0})
+                      "latitude": 5.5, "longitude": 5.5, "depth": 10.0, "mag": 2.0})
     # Cell C: floor(-5, -5) -> 1 event. Below every threshold used below.
-    rows.append({"time": start.isoformat(), "latitude": -5.5, "longitude": -5.5, "mag": 2.0})
+    rows.append({"time": start.isoformat(), "latitude": -5.5, "longitude": -5.5, "depth": 10.0, "mag": 2.0})
 
     df = pd.DataFrame(rows)
     processed_dir = tmp_path / "03_processed"

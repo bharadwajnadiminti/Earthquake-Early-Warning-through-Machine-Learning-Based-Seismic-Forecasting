@@ -19,6 +19,23 @@ consumer paid for that in memory. The model still sees exactly the same
 per horizon by `training_rows` (training) and `predict_wide` (scoring).
 
 --------------------------------------------------------------------------
+HORIZON HANDLING: CUMULATIVE vs DISCRETE-TIME HAZARD
+--------------------------------------------------------------------------
+"cumulative" models learn P(event in (t, t+h]) directly with horizon_day
+as a feature. Nothing forces P(by day 3) <= P(by day 4), and a tree model
+can violate it. Two monotone alternatives are supported:
+  - cumulative + a monotone constraint on horizon_day (XGBoost/LightGBM
+    `monotone_constraints`), and
+  - a discrete-time HAZARD model (Singer & Willett 1993; the standard
+    survival-analysis treatment of "time to first event"): it learns
+    q_d = P(first event on day t+d | none on days t+1..t+d-1, features at t)
+    from examples that are "still at risk" on day d, and composes
+        P(event by day h) = 1 - prod_{d<=h} (1 - q_d),
+    which rises with h by construction. hazard_training_rows builds those
+    examples from the same cumulative labels: day d is at risk iff
+    target_h{d-1} = 0, and its label is target_h{d}.
+
+--------------------------------------------------------------------------
 CHRONOLOGICAL SPLIT (fixed dates)
 --------------------------------------------------------------------------
   train: origin day <= TRAIN_END - 7 days   (every label window closes by TRAIN_END)
@@ -128,6 +145,41 @@ def training_rows(wide, base_cols, nan_cols, imputer, feature_order, neg_rate=1.
     order = np.argsort(day, kind="stable")  # chronological, for TimeSeriesSplit
     return (X.iloc[order].reset_index(drop=True), np.concatenate(ys)[order],
             np.concatenate(ws)[order], day[order])
+
+
+def hazard_training_rows(wide, base_cols, nan_cols, imputer, feature_order, neg_rate=1.0, seed=42):
+    """Discrete-time hazard examples (X, y, sample_weight, day): for each
+    origin row and day d = 1..7 while no event has happened yet
+    (target_h{d-1} == 0; every row is at risk on d = 1), label = 1 if the
+    first event falls on day d (= target_h{d} for an at-risk row).
+    horizon_day holds d. Negative downsampling as in training_rows."""
+    rng = np.random.default_rng(seed)
+    Xs, ys, ws, ds = [], [], [], []
+    for d in HORIZONS:
+        at_risk = np.ones(len(wide), bool) if d == 1 else (wide[f"target_h{d - 1}"].to_numpy() == 0)
+        y = wide[f"target_h{d}"].to_numpy().astype(np.int8)
+        keep = at_risk & ((y == 1) | (rng.random(len(y)) < neg_rate))
+        part = wide[keep]
+        Xs.append(model_matrix(part, d, base_cols, nan_cols, imputer, feature_order))
+        ys.append(y[keep])
+        ws.append(np.where(y[keep] == 1, 1.0, 1.0 / neg_rate).astype(np.float32))
+        ds.append(part["day"].to_numpy())
+    X = pd.concat(Xs, ignore_index=True)
+    day = np.concatenate(ds)
+    order = np.argsort(day, kind="stable")
+    return (X.iloc[order].reset_index(drop=True), np.concatenate(ys)[order],
+            np.concatenate(ws)[order], day[order])
+
+
+def hazard_to_cumulative(q):
+    """(n_rows, 7) daily hazards -> (n_rows, 7) P(event by day h)."""
+    return 1.0 - np.cumprod(1.0 - np.clip(q, 0.0, 1.0), axis=1)
+
+
+def predict_cumulative(model, kind, wide, base_cols, nan_cols, imputer, feature_order):
+    """(n_rows, 7) uncalibrated P(event by day h) for a model of either kind."""
+    out = predict_wide(lambda X, h: model.predict_proba(X)[:, 1], wide, base_cols, nan_cols, imputer, feature_order)
+    return hazard_to_cumulative(out) if kind == "hazard" else out
 
 
 def long_frame(wide, extra_cols=()):

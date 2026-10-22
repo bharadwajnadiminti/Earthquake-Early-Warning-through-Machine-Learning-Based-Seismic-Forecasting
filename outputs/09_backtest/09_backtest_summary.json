@@ -15,15 +15,15 @@
   ],
   "cutoff_window": "test period only (after common.VAL_END)",
   "horizon_days": 7,
-  "hyperparameters_source": "stage 05 05_xgboost_best_params.json (held fixed, refit per cutoff)",
+  "model": "LightGBM (cumulative), stage 05 hyperparameters held fixed, refit per cutoff",
   "calibration": "per cutoff, fit on the last 15% of training days (purged)",
-  "mean_roc_auc": 0.909036202704487,
-  "std_roc_auc": 0.022884605865949086,
-  "min_roc_auc": 0.8719334399606299,
-  "max_roc_auc": 0.9321101985521358,
-  "mean_pr_auc": 0.2861784419334056,
+  "mean_roc_auc": 0.9123332410414505,
+  "std_roc_auc": 0.019827163203630756,
+  "min_roc_auc": 0.8865760115270112,
+  "max_roc_auc": 0.9381461235620906,
+  "mean_pr_auc": 0.288371689455226,
   "mean_actual_rate_is_pr_auc_baseline": 0.030524001435655652,
-  "mean_brier": 0.02532487883345445,
+  "mean_brier": 0.02509045633354885,
   "roc_auc_baseline": 0.5,
-  "mean_precision_at_top10": 0.2657142857142857
+  "mean_precision_at_top10": 0.2471428571428572
 }

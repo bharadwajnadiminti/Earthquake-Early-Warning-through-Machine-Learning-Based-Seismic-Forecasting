@@ -1,0 +1,17 @@
+{
+  "library": "xgboost",
+  "kind": "hazard",
+  "params": {
+    "max_depth": 2,
+    "learning_rate": 0.10127643096968685,
+    "min_child_weight": 21.312140994390617,
+    "subsample": 0.7625547445760282,
+    "colsample_bytree": 0.9070101923330174,
+    "reg_lambda": 0.24212393072538826,
+    "gamma": 0.5,
+    "scale_pos_weight": 1.0
+  },
+  "n_estimators_used": 76,
+  "search_holdout_log_loss": 0.07792065042608018,
+  "search_holdout_pr_auc": 0.3462719755249348
+}

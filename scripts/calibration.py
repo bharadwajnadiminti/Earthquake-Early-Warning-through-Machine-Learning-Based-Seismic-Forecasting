@@ -21,6 +21,12 @@ ranking - and therefore ROC-AUC - is essentially unchanged):
                 differ by horizon, since raw scores were inflated by a
                 different factor at horizon 1 than at horizon 7)
   - "isotonic": isotonic regression on the raw score (non-parametric)
+For models whose forecast is monotone in horizon_day by construction
+(hazard, monotone-constrained, multi-horizon neural nets) only the
+horizon-independent maps (platt, isotonic) are allowed: a single monotone
+map g preserves P(by day h) <= P(by day h+1), while platt_h's per-horizon
+slope could reorder them.
+
 The candidate is chosen by log-loss on the LATER half of the validation
 split after fitting on the earlier half (a chronological hold-out inside
 validation, so the choice is not made on the data it is scored on), then
@@ -76,7 +82,10 @@ def apply(cal, p, h=None):
     return np.clip(out, EPS, 1 - EPS)
 
 
-def fit_calibrator(p_val, y_val, h_val, day_val):
+MONOTONE_SAFE = ("platt", "isotonic")
+
+
+def fit_calibrator(p_val, y_val, h_val, day_val, methods=METHODS):
     """Choose a method on a chronological split of the validation rows,
     refit it on all of them. Returns the calibrator dict with a
     'selection' entry recording every candidate's hold-out log-loss."""
@@ -87,10 +96,10 @@ def fit_calibrator(p_val, y_val, h_val, day_val):
     first, second = day_val < split_day, day_val >= split_day
 
     scores = {"uncalibrated": float(log_loss(y_val[second], np.clip(p_val[second], EPS, 1 - EPS), labels=[0, 1]))}
-    for m in METHODS:
+    for m in methods:
         cal = fit_one(m, p_val[first], y_val[first], h_val[first])
         scores[m] = float(log_loss(y_val[second], apply(cal, p_val[second], h_val[second]), labels=[0, 1]))
-    best = min(METHODS, key=lambda m: scores[m])
+    best = min(methods, key=lambda m: scores[m])
     cal = fit_one(best, p_val, y_val, h_val)
     cal["selection"] = {"holdout_log_loss": scores, "chosen": best,
                         "fit_rows": int(len(y_val)), "holdout_split_day": str(split_day)}

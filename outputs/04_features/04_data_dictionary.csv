@@ -30,6 +30,16 @@ b_value_90d,float32,46.493,"Gutenberg-Richter b-value (Aki/Utsu MLE) over the tr
 b_value_90d_n_events,float32,0.0,Number of events >= mc_cell used in the 90-day b-value estimate (reliability indicator for b_value_90d).
 b_value_365d,float32,17.065,"Gutenberg-Richter b-value (Aki/Utsu MLE) over the trailing 365-day window, using events >= mc_cell. NaN if fewer than 10 qualifying events in the window (unreliable estimate)."
 b_value_365d_n_events,float32,0.0,Number of events >= mc_cell used in the 365-day b-value estimate (reliability indicator for b_value_365d).
+sig_count_7d,float32,0.0,Count of events with magnitude >= 4.5 in this cell in the trailing 7-day window.
+sig_count_30d,float32,0.0,Count of events with magnitude >= 4.5 in this cell in the trailing 30-day window.
+sig_count_365d,float32,0.0,Count of events with magnitude >= 4.5 in this cell in the trailing 365-day window.
+days_since_last_sig,float32,65.028,Days since the last magnitude >= 4.5 event in this cell (NaN if none since the catalog start).
+sig_rate_hist,float32,0.0,"Long-run rate of magnitude >= 4.5 events per day in this cell, from the catalog start through day t (expanding)."
+cell_hit_rate_h1,float32,0.01,"Cell prior: fraction of this cell's past days d that were followed by a magnitude >= 4.5 event within (d, d+1], over days whose window had closed by day t (d + 1 <= t). The cell's own climatological answer to the horizon-1 question."
+cell_hit_rate_h7,float32,0.229,"Cell prior: fraction of this cell's past days d that were followed by a magnitude >= 4.5 event within (d, d+7], over days whose window had closed by day t (d + 7 <= t). The cell's own climatological answer to the horizon-7 question."
+omori_rate_own,float32,0.0,Omori-Utsu aftershock-rate proxy at the end of day t: sum over this cell's events with M >= 4.0 in the last 365 days of 10^(1.0(M-4.0)) * (days_elapsed + 0.05)^-1.1. Fixed generic constants (ETAS triggering term).
+omori_rate_nb,float32,0.0,"Same as omori_rate_own, summed over the 8 neighbouring 1x1 degree cells."
+mean_depth_365d,float32,0.05,Mean hypocentral depth (km) of this cell's events in the trailing 365 days.
 doy_sin,float32,0.0,sin(2*pi*day_of_year/365.25) - cyclical seasonal encoding.
 doy_cos,float32,0.0,cos(2*pi*day_of_year/365.25) - cyclical seasonal encoding.
 target_h1,int8,0.0,"1 if >=1 event with magnitude >= 4.5 occurs in this cell during (day t, day t+1]; else 0. Stages 05/06 expand these into (features, horizon_day=1) -> label examples."

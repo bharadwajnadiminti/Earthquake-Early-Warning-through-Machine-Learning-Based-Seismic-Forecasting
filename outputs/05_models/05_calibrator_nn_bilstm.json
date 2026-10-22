@@ -1,0 +1,17 @@
+{
+  "method": "platt",
+  "coef": [
+    1.0555798742286326
+  ],
+  "intercept": 0.2513896831061206,
+  "selection": {
+    "holdout_log_loss": {
+      "uncalibrated": 0.09973426234271748,
+      "platt": 0.09944761089267479,
+      "isotonic": 0.10082354152726095
+    },
+    "chosen": "platt",
+    "fit_rows": 222558,
+    "holdout_split_day": "2026-05-20 00:00:00+00:00"
+  }
+}

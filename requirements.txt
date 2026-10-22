@@ -19,6 +19,8 @@ requests==2.34.2
 joblib==1.6.0
 tabulate==0.10.0
 pyarrow==26.0.0        # parquet feature matrix (scripts/common.py)
+lightgbm==4.7.0        # model search (scripts/model_search.py)
+tensorflow==2.22.0rc0  # neural nets (scripts/deep_models.py); release candidate - the only build for Python 3.14
 
 # Stage 02 only (separate environment, Python <3.14 — see note above):
 # ydata-profiling==4.18.4

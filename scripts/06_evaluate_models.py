@@ -6,6 +6,15 @@ Evaluates the three tuned models from stage 05 on the held-out, never-seen
 TEST split (chronologically after train and val, with the same 7-day purge
 gap applied in stage 05), and picks a best model.
 
+Models: every model in outputs/05_models/05_model_registry.json (boosted
+trees, AdaBoost, neural nets), predicted through scripts/model_registry.py
+- the same code path stage 09 and the web app use.
+
+BEST MODEL: the model with the lowest calibrated log-loss on the
+validation hold-out (recorded by stage 05). The test split is reported for
+every model but is NOT used to choose one - picking the model with the best
+test score would make that test score optimistic.
+
 Probabilities: each model's raw score is passed through its validation-fit
 calibration map (outputs/05_models/05_calibrator_<name>.json, see
 scripts/calibration.py) and every metric below is computed on the
@@ -68,6 +77,7 @@ from sklearn.metrics import (
 import baselines
 import calibration
 import common
+import model_registry
 
 RANDOM_SEED = 42
 np.random.seed(RANDOM_SEED)
@@ -77,24 +87,22 @@ FORECAST_HORIZON_DAYS = common.FORECAST_HORIZON_DAYS
 BASELINE_TRAIN_ORIGIN_FRAC = 0.4   # share of train (cell, day) origins used to fit the baselines (memory)
 PERSISTENCE_COLS = [f"rolling_max_mag_{w}d" for w in baselines.PersistenceBaseline.WINDOWS]
 
-MODEL_FILES = {
-    "AdaBoost + Decision Tree": "05_model_adaboost_dt.pkl",
-    "AdaBoost + Random Forest": "05_model_adaboost_rf.pkl",
-    "XGBoost": "05_model_xgboost.pkl",
-}
 COLORS = {"AdaBoost + Decision Tree": "#4C72B0", "AdaBoost + Random Forest": "#DD8452", "XGBoost": "#55A868",
+          "LightGBM": "#2CA02C", "Neural net: MLP": "#8172B3", "Neural net: 1D-CNN": "#9467BD",
+          "Neural net: GRU": "#E377C2", "Neural net: LSTM": "#BCBD22", "Neural net: Bi-LSTM": "#17BECF",
           baselines.CellRateBaseline.name: "#8C8C8C", baselines.PersistenceBaseline.name: "#937860",
           baselines.EtasBaseline.name: "#C44E52"}
 
 
 def main():
-    p = argparse.ArgumentParser(description="Evaluate the three tuned models on the test split (stage 06).")
+    p = argparse.ArgumentParser(description="Evaluate every registered model on the test split (stage 06).")
     p.add_argument("--features", type=str, default=common.FEATURE_MATRIX_PATH)
     p.add_argument("--models-dir", type=str, default="../outputs/05_models")
     p.add_argument("--outdir", type=str, default="../outputs/06_metrics")
     p.add_argument("--catalog", type=str, default="../outputs/03_processed/03_cleaned_catalog.csv",
                    help="Cleaned catalog (stage 03), needed by the ETAS baseline.")
     p.add_argument("--mag-threshold", type=float, default=4.5)
+    p.add_argument("--sequences", type=str, default=model_registry.SEQUENCES_PATH)
     args = p.parse_args()
 
     models_dir = Path(args.models_dir)
@@ -124,21 +132,19 @@ def main():
     calibration_rows = []
     h_te = test_long["horizon_day"].to_numpy()
 
-    for name, fname in MODEL_FILES.items():
-        path = models_dir / fname
-        if not path.exists():
-            print(f"  SKIP {name}: {path} not found")
-            continue
-        model = joblib.load(path)
-        raw = common.flatten_wide(common.predict_wide(lambda X, h: model.predict_proba(X)[:, 1], test, *prep))
-        key = fname[len("05_model_"):-len(".pkl")]
-        cal_path = models_dir / f"05_calibrator_{key}.json"
-        cal = None
-        if cal_path.exists():
-            with open(cal_path, encoding="utf-8") as f:
-                cal = json.load(f)
-        else:
-            print(f"  WARNING {name}: no {cal_path.name}, scoring the UNCALIBRATED output")
+    registry = model_registry.read_registry(models_dir)
+    seq_store = None
+    if any(e["kind"] == "multihorizon_nn" for e in registry.values()):
+        import deep_models
+        seq_store = deep_models.SequenceStore(args.sequences)
+    raw_wide_by_model = {}
+    for key, entry in registry.items():
+        name = entry["display_name"]
+        model = model_registry.load_model(models_dir, entry)
+        cal = model_registry.load_calibrator(models_dir, entry)
+        raw_w = model_registry.predict_cumulative(entry, model, test, prep, seq_store)
+        raw_wide_by_model[name] = raw_w
+        raw = common.flatten_wide(raw_w)
         proba = calibration.apply(cal, raw, h_te)
         proba_by_model[name] = proba
         raw_metrics = baselines.probabilistic_metrics(yte, raw)
@@ -177,6 +183,8 @@ def main():
             "n_test": int(len(yte)),
             "n_positive_test": int(yte.sum()),
             "calibrator": cal["method"] if cal else None,
+            "registry_key": key, "family": entry["family"], "horizon_kind": entry["kind"],
+            "val_log_loss": entry["val_log_loss"],
             "uncalibrated": {k: raw_metrics[k] for k in ("roc_auc", "pr_auc", "brier", "log_loss", "mean_predicted")},
         }
         results[name] = metrics
@@ -192,7 +200,8 @@ def main():
         # feature importance
         try:
             if hasattr(model, "feature_importances_"):
-                importances = model.feature_importances_
+                importances = np.asarray(model.feature_importances_, dtype=float)
+                importances = importances / max(importances.sum(), 1e-12)
             else:
                 importances = None
             if importances is not None:
@@ -218,14 +227,15 @@ def main():
     comp_rows = []
     for name, m in results.items():
         comp_rows.append({
-            "model": name, "roc_auc": m["roc_auc"], "pr_auc": m["pr_auc"],
+            "model": name, "family": m["family"], "horizon_kind": m["horizon_kind"],
+            "val_log_loss": m["val_log_loss"], "roc_auc": m["roc_auc"], "pr_auc": m["pr_auc"],
             "precision@0.5": m["precision_at_0.5"], "recall@0.5": m["recall_at_0.5"],
             "f1@0.5": m["f1_at_0.5"], "f1@best_thresh": m["f1_at_best_f1_threshold"],
             "brier_score": m["brier_score"], "log_loss": m["log_loss"],
         })
-    comp_df = pd.DataFrame(comp_rows).sort_values("roc_auc", ascending=False)
+    comp_df = pd.DataFrame(comp_rows).sort_values("val_log_loss")
     comp_df.to_csv(outdir / "06_evaluation_metrics.csv", index=False)
-    print("\n=== Model comparison (sorted by ROC-AUC) ===")
+    print("\n=== Model comparison (sorted by VALIDATION log-loss - the selection criterion) ===")
     print(comp_df.to_string(index=False))
 
     with open(outdir / "06_evaluation_metrics.json", "w", encoding="utf-8") as f:
@@ -236,21 +246,19 @@ def main():
     best_metrics = results[best_name]
     runner_up = comp_df.iloc[1] if len(comp_df) > 1 else None
     justification = (
-        f"{best_name} selected as best model: highest test-set ROC-AUC "
-        f"({best_metrics['roc_auc']:.4f}), the primary tuning metric specified "
-        f"in the project proposal (GridSearchCV scoring='roc_auc')."
+        f"{best_name} selected as best model: lowest calibrated log-loss on the validation hold-out "
+        f"({best_metrics['val_log_loss']:.5f}). Log-loss is a proper scoring rule, so it rewards "
+        f"probabilities that are both well ranked and well calibrated - what the dashboard shows. The "
+        f"choice is made on validation data only; on the test split it scored ROC-AUC "
+        f"{best_metrics['roc_auc']:.4f}, PR-AUC {best_metrics['pr_auc']:.4f}, log-loss "
+        f"{best_metrics['log_loss']:.5f}."
     )
     if runner_up is not None:
         justification += (
-            f" Runner-up was {runner_up['model']} (ROC-AUC={runner_up['roc_auc']:.4f}). "
-            f"PR-AUC (more informative than ROC-AUC under the ~"
-            f"{100 * best_metrics['n_positive_test'] / best_metrics['n_test']:.1f}% test-set class "
-            f"imbalance) was also checked as a tie-breaker/consistency check: "
-            + ", ".join(f"{row['model']}={row['pr_auc']:.4f}" for _, row in comp_df.iterrows())
-            + "."
-        )
+            f" Runner-up: {runner_up['model']} (validation log-loss {runner_up['val_log_loss']:.5f}).")
     best_model_report = {
         "best_model": best_name,
+        "best_model_key": best_metrics["registry_key"],
         "justification": justification,
         "metrics": best_metrics,
         "comparison_table": comp_rows,

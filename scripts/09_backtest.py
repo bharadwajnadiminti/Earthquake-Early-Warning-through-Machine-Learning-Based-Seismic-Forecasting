@@ -52,13 +52,15 @@ is in the past.
 --------------------------------------------------------------------------
 HYPERPARAMETERS
 --------------------------------------------------------------------------
-Held fixed from stage 05 (05_xgboost_best_params.json: max_depth,
-learning_rate, best_iteration as n_estimators, scale_pos_weight) and refit
-at each origin - standard walk-forward practice; re-running the search per
-cutoff would cost hours each. XGBoost only (stage 06's best model).
+The boosted-tree model with the best validation log-loss in stage 05's
+registry (XGBoost or LightGBM - library, horizon kind, hyperparameters and
+number of trees all held fixed) is refit at each origin: standard walk-
+forward practice; re-running the search per cutoff would multiply the cost.
+Neural nets and AdaBoost are not refit per cutoff (cost); stage 06 scores
+them on the held-out test split.
 
 Input:  ../outputs/04_features/04_feature_matrix.parquet
-        ../outputs/05_models/05_xgboost_best_params.json
+        ../outputs/05_models/05_model_registry.json
 Output: ../outputs/09_backtest/09_backtest_per_horizon.csv
         ../outputs/09_backtest/09_backtest_per_date.csv
         ../outputs/09_backtest/09_backtest_top_cells.csv
@@ -78,10 +80,10 @@ import numpy as np
 import pandas as pd
 from sklearn.impute import SimpleImputer
 from sklearn.metrics import average_precision_score, brier_score_loss, roc_auc_score
-from xgboost import XGBClassifier
-
 import calibration
 import common
+import model_registry
+import model_search
 
 RANDOM_SEED = 42
 FORECAST_HORIZON_DAYS = common.FORECAST_HORIZON_DAYS
@@ -95,12 +97,14 @@ def usable_rows(wide, T, h):
     return wide[wide["day"] + pd.Timedelta(days=h) <= T]
 
 
-def examples(wide, T, prep, neg_rate, rng):
-    """Long training examples whose labels are observable at T, per horizon."""
-    base_cols, nan_cols, imputer, feature_order = prep
+def examples(wide, T, prep, neg_rate, rng, kind="cumulative"):
+    """Long training examples whose labels are observable at T, per horizon
+    (for kind="hazard": day-d hazard examples of rows still at risk)."""
     Xs, ys, ws, ds = [], [], [], []
     for h in common.HORIZONS:
         part = usable_rows(wide, T, h)
+        if kind == "hazard" and h > 1:
+            part = part[part[f"target_h{h - 1}"] == 0]
         y = part[f"target_h{h}"].to_numpy().astype(np.int8)
         keep = (y == 1) | (rng.random(len(y)) < neg_rate)
         part = part[keep]
@@ -123,7 +127,7 @@ def safe_ap(y, p):
 def main():
     p = argparse.ArgumentParser(description="Walk-forward backtest at N random test-period cutoffs (stage 09).")
     p.add_argument("--features", type=str, default=common.FEATURE_MATRIX_PATH)
-    p.add_argument("--xgb-params", type=str, default="../outputs/05_models/05_xgboost_best_params.json")
+    p.add_argument("--models-dir", type=str, default="../outputs/05_models")
     p.add_argument("--outdir", type=str, default="../outputs/09_backtest")
     p.add_argument("--n-dates", type=int, default=10)
     p.add_argument("--seed", type=int, default=RANDOM_SEED)
@@ -138,14 +142,14 @@ def main():
     df = common.load_matrix(args.features)
     print(f"Loaded {len(df):,} (cell, origin day) rows, {df['day'].min().date()} -> {df['day'].max().date()}")
 
-    with open(args.xgb_params, encoding="utf-8") as f:
-        xgb_info = json.load(f)
-    bp = xgb_info["best_params"]
-    n_rounds = xgb_info.get("best_iteration") or 200
-    spw = xgb_info.get("scale_pos_weight", 1.0)
-    print(f"Reusing stage 05's tuned hyperparameters: max_depth={bp['max_depth']}, "
-          f"learning_rate={bp['learning_rate']}, n_estimators={n_rounds} (best_iteration), "
-          f"scale_pos_weight={spw}")
+    registry = model_registry.read_registry(args.models_dir)
+    trees = {k: e for k, e in registry.items() if e["family"] == "boosted_trees"}
+    key = min(trees, key=lambda k: trees[k]["val_log_loss"])
+    with open(Path(args.models_dir) / trees[key]["params_file"], encoding="utf-8") as f:
+        info = json.load(f)
+    library, kind, params, n_trees = info["library"], info["kind"], dict(info["params"]), info["n_estimators_used"]
+    print(f"Refitting stage 05's best boosted-tree model per cutoff: {trees[key]['display_name']} "
+          f"({kind}, {n_trees} trees, params {params})")
 
     base_cols = common.base_feature_columns(df.columns)
 
@@ -181,27 +185,33 @@ def main():
         feature_order = ["horizon_day"] + base_cols + [f"{c}_missing" for c in nan_cols]
         prep = (base_cols, nan_cols, imputer, feature_order)
 
-        Xfit, yfit, wfit, _ = examples(fit_wide, fit_end, prep, NEG_RATE, rng)
-        model = XGBClassifier(
-            n_estimators=n_rounds, max_depth=bp["max_depth"], learning_rate=bp["learning_rate"],
-            objective="binary:logistic", booster="gbtree", tree_method="hist",
-            random_state=RANDOM_SEED, scale_pos_weight=spw, n_jobs=args.n_jobs,
-        )
-        model.fit(Xfit, yfit, sample_weight=wfit, verbose=False)
+        Xfit, yfit, wfit, _ = examples(fit_wide, fit_end, prep, NEG_RATE, rng, kind)
+        fit_params = dict(params)
+        if fit_params.get("scale_pos_weight", 1.0) != 1.0:   # weighted in stage 05: recompute for this slice
+            fit_params["scale_pos_weight"] = float((yfit == 0).sum() / max((yfit == 1).sum(), 1))
+        model = model_search.build_model(library, fit_params, kind, feature_order, n_estimators=n_trees,
+                                         n_jobs=args.n_jobs, early=False)
+        model.fit(Xfit, yfit, sample_weight=wfit)
 
-        Xcal, ycal, _, dcal = examples(cal_wide, T, prep, 1.0, rng)
-        cal = calibration.fit_calibrator(model.predict_proba(Xcal)[:, 1], ycal,
-                                         Xcal["horizon_day"].to_numpy(), dcal)
-        del Xfit, Xcal
+        # calibrate the cumulative forecast on the held-out slice (rows whose
+        # 7-day label is known by T), with the same allowed maps as stage 05
+        cal_rows = usable_rows(cal_wide, T, FORECAST_HORIZON_DAYS)
+        cal_raw = common.predict_cumulative(model, "hazard" if kind == "hazard" else "cumulative", cal_rows, *prep)
+        ycal = cal_rows[common.TARGET_COLS].to_numpy()
+        cal = calibration.fit_calibrator(
+            cal_raw.ravel(), ycal.ravel(), np.broadcast_to(np.asarray(common.HORIZONS), ycal.shape).ravel(),
+            np.broadcast_to(cal_rows["day"].to_numpy()[:, None], ycal.shape).ravel(),
+            methods=calibration.METHODS if kind == "cumulative" else calibration.MONOTONE_SAFE)
+        del Xfit
 
-        raw = common.predict_wide(lambda X, h: model.predict_proba(X)[:, 1], fc_df, *prep)
+        raw = common.predict_cumulative(model, "hazard" if kind == "hazard" else "cumulative", fc_df, *prep)
         proba = calibration.apply(cal, common.flatten_wide(raw), np.repeat(common.HORIZONS, len(fc_df)))
         out = common.long_frame(fc_df)
         out["proba"] = proba
         out = out.rename(columns={"target": "actual"})
 
         print(f"\n[{i}/{len(cutoffs)}] cutoff {T.date()}  fit examples={len(yfit):,} (pos {int(yfit.sum()):,})  "
-              f"calib examples={len(ycal):,} ({cal['method']})  forecast cells={len(fc_df):,}")
+              f"calib rows={len(cal_rows):,} ({cal['method']})  forecast cells={len(fc_df):,}")
 
         for h in common.HORIZONS:
             s = out[out["horizon_day"] == h]
@@ -266,7 +276,7 @@ def main():
         "cutoffs": [pd.Timestamp(c).date().isoformat() for c in cutoffs],
         "cutoff_window": "test period only (after common.VAL_END)",
         "horizon_days": FORECAST_HORIZON_DAYS,
-        "hyperparameters_source": "stage 05 05_xgboost_best_params.json (held fixed, refit per cutoff)",
+        "model": f"{trees[key]['display_name']} ({kind}), stage 05 hyperparameters held fixed, refit per cutoff",
         "calibration": f"per cutoff, fit on the last {CALIB_FRAC:.0%} of training days (purged)",
         "mean_roc_auc": float(pdt["roc_auc"].mean()), "std_roc_auc": float(pdt["roc_auc"].std()),
         "min_roc_auc": float(pdt["roc_auc"].min()), "max_roc_auc": float(pdt["roc_auc"].max()),

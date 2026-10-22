@@ -9,7 +9,7 @@ markdown report meant to be lifted straight into the MSc project report.
 Input:  ../outputs/04_features/04_feature_engineering_report.json
         ../outputs/04_features/04_data_dictionary.csv
         ../outputs/05_models/05_split_summary.json
-        ../outputs/05_models/05_*_best_params.json
+        ../outputs/05_models/05_model_registry.json (+ 05_<key>_params.json)
         ../outputs/06_metrics/06_evaluation_metrics.json
         ../outputs/06_metrics/06_best_model.json
         ../outputs/06_metrics/06_baseline_metrics.json, 06_skill_vs_baselines.csv
@@ -60,15 +60,18 @@ def main():
     skill_path = metrics_dir / "06_skill_vs_baselines.csv"
     skill_df = pd.read_csv(skill_path) if skill_path.exists() else None
 
+    # hyperparameters / training details per registered model (stage 05)
     best_params = {}
-    for key, fname in [
-        ("AdaBoost + Decision Tree", "05_adaboost_dt_best_params.json"),
-        ("AdaBoost + Random Forest", "05_adaboost_rf_best_params.json"),
-        ("XGBoost", "05_xgboost_best_params.json"),
-    ]:
-        fpath = models_dir / fname
-        if fpath.exists():
-            best_params[key] = load_json(fpath)
+    reg_path = models_dir / "05_model_registry.json"
+    registry = load_json(reg_path) if reg_path.exists() else {}
+    for key, entry in registry.items():
+        info = {"horizon_kind": entry["kind"], "family": entry["family"],
+                "validation_log_loss": entry["val_log_loss"]}
+        if entry.get("params_file") and (models_dir / entry["params_file"]).exists():
+            info.update(load_json(models_dir / entry["params_file"]))
+        if entry.get("arch"):
+            info.update({"architecture": entry["arch"], "epochs_trained": entry.get("epochs_trained")})
+        best_params[entry["display_name"]] = info
 
     lines = []
     lines.append("# Automatic Earthquake Forecasting — Final Model Report\n")
