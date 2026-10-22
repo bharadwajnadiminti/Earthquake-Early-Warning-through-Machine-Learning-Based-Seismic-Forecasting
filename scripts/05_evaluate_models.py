@@ -47,6 +47,7 @@ Output: ../outputs/05_metrics/05_evaluation_metrics.json
         ../outputs/05_metrics/05_risk_by_horizon.png      (mean predicted risk vs. horizon_day, all 3 models)
         ../outputs/05_metrics/05_baseline_metrics.json    (reference forecasts, see baselines.py)
         ../outputs/05_metrics/05_skill_vs_baselines.csv   (each model scored relative to each baseline)
+        ../outputs/05_metrics/05_bootstrap_ci.csv        (95% week-block bootstrap CIs, incl. difference to ETAS)
 
 BASELINES: a test ROC-AUC on its own does not show forecasting skill here,
 because knowing which cells are seismically active already ranks rows well.
@@ -86,6 +87,7 @@ sns.set_theme(style="whitegrid")
 
 FORECAST_HORIZON_DAYS = forecast_data.FORECAST_HORIZON_DAYS
 BASELINE_TRAIN_ORIGIN_FRAC = 0.4   # share of train (cell, day) origins used to fit the baselines (memory)
+N_BOOT = 200                       # week-block bootstrap resamples (see "uncertainty" below)
 PERSISTENCE_COLS = [f"rolling_max_mag_{w}d" for w in baselines.PersistenceBaseline.WINDOWS]
 
 COLORS = {"AdaBoost + Decision Tree": "#4C72B0", "AdaBoost + Random Forest": "#DD8452", "XGBoost": "#55A868",
@@ -308,6 +310,19 @@ def main():
     skill_df.to_csv(outdir / "05_skill_vs_baselines.csv", index=False)
     print("\n=== Skill relative to baselines (BSS>0 / info gain>0 = better than the reference) ===")
     print(skill_df.round(4).to_string(index=False))
+
+    # --- uncertainty: week-block bootstrap ------------------------------------------
+    # Rows in the same week share earthquake sequences, so whole weeks are
+    # resampled (metrics.block_bootstrap). Differences are taken against the
+    # ETAS baseline: an interval that excludes 0 is skill the test period
+    # actually supports, not noise.
+    print(f"\nWeek-block bootstrap ({N_BOOT} resamples) ...")
+    ci_df = metrics.block_bootstrap(yte, proba_by_model, metrics.week_blocks(test_long["day"]),
+                                    reference=baselines.EtasBaseline.name, n_boot=N_BOOT, seed=RANDOM_SEED)
+    ci_df.to_csv(outdir / "05_bootstrap_ci.csv", index=False)
+    show = ci_df[ci_df["metric"].isin(["log_loss_minus_ref", "brier_minus_ref", "pr_auc_minus_ref"])]
+    print("Difference to ETAS (log-loss/Brier < 0 = better, PR-AUC > 0 = better), 95% CI:")
+    print(show.round(5).to_string(index=False))
 
     # --- per-horizon-day breakdown ----------------------------------------------
     # Direct evidence that the multi-horizon target (stage 03) actually fixed
