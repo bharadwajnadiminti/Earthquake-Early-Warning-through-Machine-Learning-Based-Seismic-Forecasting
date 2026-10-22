@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-01_fetch_and_update_data.py
+01_fetch_data.py
 
 Incrementally fetch USGS earthquake catalog data (any date range, any
 magnitude) and UPSERT it into a single running CSV file — safe to re-run
@@ -19,15 +19,15 @@ USAGE
 --------------------------------------------------------------------------
 
 First run (backfill from a known start date):
-    python 01_fetch_and_update_data.py --start 2025-01-01 \
+    python 01_fetch_data.py --start 2025-01-01 \
         --output ../dataset/usgs_earthquake_catalog.csv
 
 Every run after that — no args needed. It reads the existing file, finds
 the latest event already in it, and fetches everything new since then:
-    python 01_fetch_and_update_data.py --output ../dataset/usgs_earthquake_catalog.csv
+    python 01_fetch_data.py --output ../dataset/usgs_earthquake_catalog.csv
 
 Re-check/refill a specific window (e.g. pick up recent magnitude revisions):
-    python 01_fetch_and_update_data.py --start 2026-09-01 --end 2026-09-11 \
+    python 01_fetch_data.py --start 2026-09-01 --end 2026-09-11 \
         --output ../dataset/usgs_earthquake_catalog.csv
 
 --------------------------------------------------------------------------

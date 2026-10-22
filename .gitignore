@@ -9,8 +9,8 @@ __pycache__/
 
 # large data, rebuilt by the pipeline (see README.md)
 dataset/usgs_earthquake_catalog.csv
-outputs/03_processed/03_cleaned_catalog.csv
-outputs/04_features/04_feature_matrix.parquet
+outputs/02_processed/02_cleaned_catalog.csv
+outputs/03_features/03_feature_matrix.parquet
 
-# secret: your own Google Maps API key, one line (read by 08_webapp/app.py)
-08_webapp/.google_maps_key
+# secret: your own Google Maps API key, one line (read by webapp/app.py)
+webapp/.google_maps_key

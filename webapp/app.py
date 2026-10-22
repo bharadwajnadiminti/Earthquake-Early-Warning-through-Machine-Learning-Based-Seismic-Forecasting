@@ -2,7 +2,7 @@
 """
 app.py
 
-Stage 08: forecast dashboard. UI/interaction follows the third-party
+Forecast dashboard. UI/interaction follows the third-party
 reference app this project's dashboard was modeled on - title bar, single
 world map, one "select future date" slider, 1-7 days out - kept as close
 to that original as possible (see templates/index.html). That reference
@@ -10,15 +10,15 @@ project is not vendored here (it was never committed - third-party
 material, not part of this deliverable). The DATA PULLING AND MODEL
 BUILDING behind it is this project's own verified pipeline, not the
 reference app's from-scratch-every-restart approach: see inference.py,
-which reuses scripts/04_feature_engineering.py's own feature code and
-loads the actual GridSearchCV-tuned model saved by stage 05
-(outputs/05_models/05_model_xgboost.pkl - the best model per stage 06),
+which reuses scripts/03_build_features.py's own feature code and
+loads the best model stage 04 trained (lowest validation log-loss in
+outputs/04_models/04_model_registry.json),
 rather than retraining a fresh, unevaluated, untuned model blind on every
 restart against only the last rolling month of all-magnitude data.
 
 Slider semantics: the model predicts P(M>=4.5 event by day N) directly for
 N = 1..7 - `horizon_day` is a real input feature the models were retrained
-on (scripts/04_feature_engineering.py), so moving the slider asks the SAME
+on (scripts/03_build_features.py), so moving the slider asks the SAME
 today-snapshot a genuinely different question at each position ("risk by
 tomorrow" vs. "risk by day 7"), rather than replaying one fixed-window
 number (an earlier version of this project's target only had one 7-day
@@ -37,7 +37,7 @@ sized continuously by that cell's own predicted probability, so real day-
 to-day changes are visible even when they don't cross an old bucket edge.
 
 Run locally:
-    cd 08_webapp
+    cd webapp
     pip install -r requirements.txt -r ../requirements.txt
     python app.py
     -> http://127.0.0.1:5000
@@ -55,7 +55,7 @@ app = Flask(__name__)
 
 # Which cells go on the map. The reference app's fixed cutoff (p > 0.3) was
 # tuned to UNCALIBRATED scores, which overstated the event rate ~6x; the
-# models' outputs are now calibrated probabilities (stage 05/06), so at
+# models' outputs are now calibrated probabilities (stage 04/05), so at
 # horizon 1 no cell comes near 0.3 even when one is clearly elevated.
 # A fixed number cannot fit every horizon anyway - the base rate itself
 # rises ~6x from day 1 to day 7. So a cell is shown when its probability is
@@ -66,7 +66,7 @@ ALERT_PROB_GAIN = 2.0
 
 # The reference app had its Google Maps API key written into the page source.
 # This repo is public, so the key lives in an untracked local file instead
-# (08_webapp/.google_maps_key, see .gitignore). Absent that file the page still
+# (webapp/.google_maps_key, see .gitignore). Absent that file the page still
 # renders - Google just shows its "for development purposes only" watermark.
 _KEY_FILE = Path(__file__).resolve().parent / ".google_maps_key"
 GOOGLE_MAPS_KEY = _KEY_FILE.read_text(encoding="utf-8").strip() if _KEY_FILE.exists() else ""

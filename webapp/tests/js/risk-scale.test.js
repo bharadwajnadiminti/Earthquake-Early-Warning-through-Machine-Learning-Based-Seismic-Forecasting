@@ -4,7 +4,7 @@
  * Uses Node's built-in test runner (`node --test`) and assert module -
  * no npm install, no devDependencies, nothing to fall out of date. Run
  * from anywhere with:
- *     node --test 08_webapp/tests/js
+ *     node --test webapp/tests/js
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');

@@ -2,16 +2,16 @@
 """
 inference.py
 
-Shared, cached inference logic for the stage 08 forecast dashboard
+Shared, cached inference logic for the forecast dashboard
 (app.py). Deliberately does NOT reimplement feature engineering: it
-imports scripts/04_feature_engineering.py directly (by file path, since
+imports scripts/03_build_features.py directly (by file path, since
 its filename starts with a digit and can't be a normal import target) and
 reuses its exact `compute_cell_features` / `maxc_completeness_magnitude`
 functions and constants. This guarantees the live dashboard can never
 drift from what the models were actually trained on.
 
-Why this is needed at all: stage 04's own committed
-outputs/04_features/04_feature_matrix.csv deliberately DROPS the most
+Why this is needed at all: stage 03's own committed
+outputs/03_features/03_feature_matrix.csv deliberately DROPS the most
 recent FORECAST_HORIZON_DAYS-1 rows per cell (`dropna(subset=["target_h7"])`
 before the multi-horizon melt) because their target label isn't knowable
 yet — that's correct for *training* data, but it means the matrix has no
@@ -20,12 +20,12 @@ This module recomputes today's feature row per active cell (reusing the
 same rolling-window code), without ever touching the target column.
 
 Note on the "day slider" in the UI (fixed - read this if you're wondering
-why this looks different from an older version): stage 04 used to label
+why this looks different from an older version): stage 03 used to label
 each (cell, day) with a single fixed "does an event happen in the next 7
 days" target, which meant a model trained on it could only ever produce
 ONE probability per cell, no matter which day of the 7-day window you
 asked about — moving the old slider just replayed the same number at
-every position. Stage 04 now labels every horizon_day in 1..
+every position. Stage 03 now labels every horizon_day in 1..
 FORECAST_HORIZON_DAYS separately (see its docstring), and `horizon_day` is
 an input feature the models were retrained on. So this module computes
 ONE feature snapshot for today (`_compute_live_features`), then expands it
@@ -40,17 +40,17 @@ Magnitude readout: the classifier only ever answers "will a
 isn't something a short-term forecasting model can honestly produce.
 `_magnitude_estimate` instead reports the Gutenberg-Richter-implied
 magnitude distribution *conditional on* such an event occurring (using
-scripts/04_feature_engineering.py's `magnitude_exceedance_prob` /
+scripts/03_build_features.py's `magnitude_exceedance_prob` /
 `magnitude_quantile` and each cell's own b-value) — a most-likely magnitude
 and a "could reach this in a severe scenario" figure, not a point forecast.
 
 Probabilities shown are CALIBRATED: each model's raw score goes through
-the validation-fit calibration map stage 05 wrote
-(05_calibrator_<key>.json, applied with scripts/calibration.py - the same
-code stage 06 scores). Raw boosted-tree scores overstated the real event
+the validation-fit calibration map stage 04 wrote
+(04_calibrator_<key>.json, applied with scripts/calibration.py - the same
+code stage 05 scores). Raw boosted-tree scores overstated the real event
 rate several-fold, so showing them as probabilities would mislead.
 
-Active cells: stage 04's own causal rule (active_cell_table), applied to
+Active cells: stage 03's own causal rule (active_cell_table), applied to
 today's catalog - cells with >= 50 events by the end of the training
 period (with the Mc estimated from training-period events, exactly as in
 training), plus any cell that has reached 50 events since (Mc from events
@@ -61,19 +61,19 @@ of daily history is recomputed per refresh (the longest trailing window is
 365 days; compute_cell_features offsets the expanding counts by the events
 before that window).
 
-Models: every model in stage 05's registry (05_model_registry.json -
+Models: every model in stage 04's registry (04_model_registry.json -
 boosted trees, AdaBoost, Keras neural nets), predicted through
-scripts/model_registry.py, the same code stage 06 scores; the "best" model
+scripts/model_registry.py, the same code stage 05 scores; the "best" model
 is the registry's lowest validation log-loss. The neural sequence models
-read each cell's last 30 days of activity, built live with stage 04's
+read each cell's last 30 days of activity, built live with stage 03's
 daily_sequence_array.
 
-Input:  ../outputs/03_processed/03_cleaned_catalog.csv (stage 03 output)
-        ../outputs/05_models/05_feature_columns.json, 05_imputer.pkl,
-        05_model_{adaboost_dt,adaboost_rf,xgboost}.pkl,
-        05_calibrator_{adaboost_dt,adaboost_rf,xgboost}.json (stage 05 output)
-        ../outputs/06_metrics/06_evaluation_metrics.json, 06_best_model.json
-        (stage 06 output, for the metrics panel)
+Input:  ../outputs/02_processed/02_cleaned_catalog.csv (stage 02 output)
+        ../outputs/04_models/04_feature_columns.json, 04_imputer.pkl,
+        04_model_{adaboost_dt,adaboost_rf,xgboost}.pkl,
+        04_calibrator_{adaboost_dt,adaboost_rf,xgboost}.json (stage 04 output)
+        ../outputs/05_metrics/05_evaluation_metrics.json, 05_best_model.json
+        (stage 05 output, for the metrics panel)
 """
 
 import importlib.util
@@ -88,9 +88,9 @@ import pandas as pd
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_DIR = ROOT / "scripts"
-PROCESSED_DIR = ROOT / "outputs" / "03_processed"
-MODELS_DIR = ROOT / "outputs" / "05_models"
-METRICS_DIR = ROOT / "outputs" / "06_metrics"
+PROCESSED_DIR = ROOT / "outputs" / "02_processed"
+MODELS_DIR = ROOT / "outputs" / "04_models"
+METRICS_DIR = ROOT / "outputs" / "05_metrics"
 LIVE_LOOKBACK_DAYS = 400   # >= the longest trailing window (365d) plus a margin for the decays
 
 FEATURE_DISPLAY_COLS = [
@@ -102,7 +102,7 @@ FEATURE_DISPLAY_COLS = [
 
 
 def _load_script_module(filename, module_name):
-    """Import a scripts/ file by path (04_feature_engineering.py's name
+    """Import a scripts/ file by path (03_build_features.py's name
     starts with a digit, so it can't be a normal `import`). Executing the
     module only defines functions/constants - any `main()` is guarded by
     `if __name__ == "__main__"` and never runs here."""
@@ -115,7 +115,7 @@ def _load_script_module(filename, module_name):
 
 
 def _load_feature_engineering_module():
-    return _load_script_module("04_feature_engineering.py", "stage04_feature_engineering")
+    return _load_script_module("03_build_features.py", "stage03_build_features")
 
 
 _feat_mod = _load_feature_engineering_module()
@@ -140,7 +140,7 @@ STATIC_END = _common.TRAIN_END
 
 def _active_cells(df, min_events_per_cell=None):
     """[(cell_lat_floor, cell_lon_floor, mc_cell)] for the live forecast -
-    stage 04's causal rule on the current catalog (see module docstring)."""
+    stage 03's causal rule on the current catalog (see module docstring)."""
     mep = min_events_per_cell or _feat_mod.MIN_EVENTS_PER_CELL
     tbl = _feat_mod.active_cell_table(df, STATIC_END + pd.Timedelta(days=1), mep)
     return list(zip(tbl["cell_lat_floor"], tbl["cell_lon_floor"], tbl["mc_cell"]))
@@ -149,7 +149,7 @@ def _active_cells(df, min_events_per_cell=None):
 def _compute_live_features(min_events_per_cell=None, n_lookback_days=1):
     """Recompute the last `n_lookback_days` feature rows (one per day) for
     every active cell, using the committed cleaned catalog
-    (outputs/03_processed/03_cleaned_catalog.csv). `compute_cell_features`
+    (outputs/02_processed/02_cleaned_catalog.csv). `compute_cell_features`
     already returns a full per-cell daily time series, so keeping the last
     N rows instead of just the last one costs essentially nothing extra.
     Returns a DataFrame: n_lookback_days rows per active cell (no target_h*
@@ -159,7 +159,7 @@ def _compute_live_features(min_events_per_cell=None, n_lookback_days=1):
     what varies the forecast."""
     mag_threshold = MAG_THRESHOLD
 
-    catalog_path = PROCESSED_DIR / "03_cleaned_catalog.csv"
+    catalog_path = PROCESSED_DIR / "02_cleaned_catalog.csv"
     df = pd.read_csv(catalog_path, usecols=["time", "latitude", "longitude", "depth", "mag"])
     df["time"] = pd.to_datetime(df["time"], format="mixed", utc=True)
 
@@ -179,11 +179,11 @@ def _compute_live_features(min_events_per_cell=None, n_lookback_days=1):
                              last_day, freq="D", tz="UTC")
     asof_date = all_days[-1]
 
-    # neighbor_decay_count_hl{N}d (stage 04's spatial feature: exponentially
+    # neighbor_decay_count_hl{N}d (stage 03's spatial feature: exponentially
     # decayed activity in a cell's 8 surrounding cells) is a CROSS-cell
-    # computation, done once outside the per-cell loop in stage 04's main()
+    # computation, done once outside the per-cell loop in stage 03's main()
     # - not something compute_cell_features itself produces. Reusing stage
-    # 04's own function here (not reimplementing it) so the live dashboard
+    # 03's own function here (not reimplementing it) so the live dashboard
     # can never drift from what the models were actually trained on, same
     # principle as everything else in this module.
     neighbor_activity = _feat_mod.compute_neighbor_decay_activity(
@@ -235,7 +235,7 @@ def _expand_horizons(today_df):
 
 def _magnitude_estimate(live_df):
     """Per-row Gutenberg-Richter magnitude readout, conditional on a
-    >=MAG_THRESHOLD event occurring (see scripts/04_feature_engineering.py's
+    >=MAG_THRESHOLD event occurring (see scripts/03_build_features.py's
     "MAGNITUDE ESTIMATE" docstring section) - NOT a point prediction.
     Prefers b_value_90d (more responsive to recent activity), falls back to
     b_value_365d, then to a fixed global default when both are NaN (too few
@@ -254,11 +254,11 @@ def _magnitude_estimate(live_df):
 
 def _check_model_matches_schema(key, model, feature_cols):
     """Fail early and legibly if a model on disk was fit on a different
-    feature set than 05_feature_columns.json declares. Without this, the
+    feature set than 04_feature_columns.json declares. Without this, the
     mismatch only surfaces deep inside predict_proba as sklearn's
     "feature names unseen at fit time" - which says nothing about the
-    actual cause (stage 05's artifacts being from two different runs) or
-    the fix. Stage 05 now writes all its artifacts together at the end so
+    actual cause (stage 04's artifacts being from two different runs) or
+    the fix. Stage 04 now writes all its artifacts together at the end so
     this shouldn't happen, but a half-finished or interrupted training run
     is exactly when a clear message matters most."""
     fitted_on = getattr(model, "feature_names_in_", None)
@@ -269,25 +269,25 @@ def _check_model_matches_schema(key, model, feature_cols):
     if missing or extra:
         raise RuntimeError(
             f"Model '{key}' ({MODEL_KEYS.get(key, (None, key))[1]}) was trained on a different feature set than "
-            f"05_feature_columns.json declares.\n"
+            f"04_feature_columns.json declares.\n"
             f"  Declared but not in the model: {missing}\n"
             f"  In the model but not declared: {extra}\n"
-            f"This means outputs/05_models/ holds artifacts from two different training runs - "
-            f"usually because stage 05 is still running, or was interrupted partway.\n"
-            f"Fix: re-run `py -3.14 05_train_models.py` from scripts/ and let it finish "
+            f"This means outputs/04_models/ holds artifacts from two different training runs - "
+            f"usually because stage 04 is still running, or was interrupted partway.\n"
+            f"Fix: re-run `py -3.14 04_train_models.py` from scripts/ and let it finish "
             f"(it writes every artifact at the end, so the directory stays self-consistent)."
         )
 
 
 def _load_model_artifacts():
-    with open(MODELS_DIR / "05_feature_columns.json", encoding="utf-8") as f:
+    with open(MODELS_DIR / "04_feature_columns.json", encoding="utf-8") as f:
         feat_info = json.load(f)
     feature_cols = feat_info["feature_columns"]
     # base_columns = the horizon-independent inputs the imputer was fit on
-    # (stage 05 adds horizon_day separately - see scripts/common.py)
+    # (stage 04 adds horizon_day separately - see scripts/common.py)
     base_cols = feat_info["base_columns"]
     nan_source_cols = feat_info["nan_indicator_source_columns"]
-    imputer = joblib.load(MODELS_DIR / "05_imputer.pkl")
+    imputer = joblib.load(MODELS_DIR / "04_imputer.pkl")
 
     models = {}
     for key, (_, fname) in MODEL_KEYS.items():
@@ -301,10 +301,10 @@ def _load_model_artifacts():
 
 def _load_calibrators():
     """{model key: calibrator dict} for every model with a
-    05_calibrator_<key>.json; a model without one is shown uncalibrated."""
+    04_calibrator_<key>.json; a model without one is shown uncalibrated."""
     cals = {}
     for key in MODEL_KEYS:
-        path = MODELS_DIR / f"05_calibrator_{key}.json"
+        path = MODELS_DIR / f"04_calibrator_{key}.json"
         if path.exists():
             with open(path, encoding="utf-8") as f:
                 cals[key] = json.load(f)
@@ -337,7 +337,7 @@ def _predict_all_models(live_df):
     """Every registered model's CALIBRATED P(event by horizon_day) for each
     row of live_df (which carries a horizon_day column): the model predicts
     all 7 horizons for the row's features through scripts/model_registry.py
-    - exactly stage 06's code path (missing-indicator + median impute fit on
+    - exactly stage 05's code path (missing-indicator + median impute fit on
     train, the model's horizon handling, its calibration map) - and the
     row's own horizon is picked out."""
     prep = (_BASE_COLS, _NAN_SOURCE_COLS, _IMPUTER, _FEATURE_COLS)
@@ -393,7 +393,7 @@ def get_forecast(horizon_day=1, force_refresh=False):
 
 
 def get_recent_significant_quakes(days=30, min_mag=4.5):
-    catalog_path = PROCESSED_DIR / "03_cleaned_catalog.csv"
+    catalog_path = PROCESSED_DIR / "02_cleaned_catalog.csv"
     df = pd.read_csv(catalog_path)
     df["time"] = pd.to_datetime(df["time"], format="mixed", utc=True)
     cutoff = df["time"].max() - pd.Timedelta(days=days)
@@ -405,9 +405,9 @@ def get_recent_significant_quakes(days=30, min_mag=4.5):
 
 
 def get_model_metrics():
-    with open(METRICS_DIR / "06_evaluation_metrics.json", encoding="utf-8") as f:
+    with open(METRICS_DIR / "05_evaluation_metrics.json", encoding="utf-8") as f:
         metrics = json.load(f)
-    with open(METRICS_DIR / "06_best_model.json", encoding="utf-8") as f:
+    with open(METRICS_DIR / "05_best_model.json", encoding="utf-8") as f:
         best = json.load(f)
     return {"metrics": metrics, "best_model": best["best_model"], "justification": best["justification"]}
 

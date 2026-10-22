@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-03_preprocess.py
+02_preprocess.py
 
 Cleans the raw USGS earthquake catalog and writes a chronologically sorted,
-UTC-normalized, deduplicated dataset ready for feature engineering (stage 04).
+UTC-normalized, deduplicated dataset ready for feature engineering (stage 03).
 
 Every cleaning decision below is driven by an exploratory profiling pass
 over the raw catalog (ydata-profiling, run once during EDA), not guessed —
@@ -49,7 +49,7 @@ each step cites the specific finding it responds to:
      catalog (`net` column), which would make imputation fabricate
      comparability across networks that doesn't exist. They are kept as-is
      (with their real missingness) in the cleaned file purely for traceability/
-     audit; stage 04 does not read them.
+     audit; stage 03 does not read them.
 
   5b. Optional uniform magnitude floor (--min-magnitude, default: none,
      i.e. keep all magnitudes as before). Useful for a catalog fetched with
@@ -67,8 +67,8 @@ each step cites the specific finding it responds to:
      but stored as text, not a datetime dtype).
 
 Input:  ../dataset/usgs_earthquake_catalog.csv
-Output: ../outputs/03_processed/03_cleaned_catalog.csv
-        ../outputs/03_processed/03_cleaning_report.json  (row counts at every step)
+Output: ../outputs/02_processed/02_cleaned_catalog.csv
+        ../outputs/02_processed/02_cleaning_report.json  (row counts at every step)
 """
 
 import argparse
@@ -93,10 +93,10 @@ DEPTH_BOUNDS = (-5.0, 700.0)  # km; see docstring point 4
 
 
 def main():
-    p = argparse.ArgumentParser(description="Clean the raw USGS earthquake catalog (stage 03).")
+    p = argparse.ArgumentParser(description="Clean the raw USGS earthquake catalog (stage 02).")
     p.add_argument("--input", type=str, default="../dataset/usgs_earthquake_catalog.csv")
-    p.add_argument("--output", type=str, default="../outputs/03_processed/03_cleaned_catalog.csv")
-    p.add_argument("--report", type=str, default="../outputs/03_processed/03_cleaning_report.json")
+    p.add_argument("--output", type=str, default="../outputs/02_processed/02_cleaned_catalog.csv")
+    p.add_argument("--report", type=str, default="../outputs/02_processed/02_cleaning_report.json")
     p.add_argument("--eventtype", type=str, default="earthquake",
                    help="Event type to keep. Default 'earthquake' (matches stage 01's default filter).")
     p.add_argument("--min-magnitude", type=float, default=None,
@@ -199,7 +199,7 @@ def main():
                 "missing (per the EDA profiling alerts) and inconsistent across "
                 "the 15 contributing networks in `net`; not predictive of FUTURE "
                 "events, so left as-is (real missingness preserved) and not read "
-                "by stage 04 feature engineering."
+                "by stage 03 feature engineering."
             ),
             "missing_pct_at_source": {
                 "nst": 8.76, "gap": 8.76, "dmin": 8.79,

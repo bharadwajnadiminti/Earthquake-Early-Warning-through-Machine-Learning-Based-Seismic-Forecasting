@@ -30,15 +30,15 @@ import inference
 def test_module_constants():
     assert inference.FORECAST_HORIZON_DAYS == 7
     assert inference.MAG_THRESHOLD == 4.5
-    # best = the registry's lowest validation log-loss (stage 05), never hard-coded
-    registry = json.loads((inference.MODELS_DIR / "05_model_registry.json").read_text())
+    # best = the registry's lowest validation log-loss (stage 04), never hard-coded
+    registry = json.loads((inference.MODELS_DIR / "04_model_registry.json").read_text())
     assert inference.BEST_MODEL_KEY == min(registry, key=lambda k: registry[k]["val_log_loss"])
     assert inference.BEST_MODEL_KEY in inference.MODEL_KEYS
     assert inference.FEATURE_DISPLAY_COLS[0] == "historical_event_count"
 
 
 def test_load_feature_engineering_module_exposes_expected_api():
-    # inference.py imports scripts/04_feature_engineering.py by file path
+    # inference.py imports scripts/03_build_features.py by file path
     # (its name starts with a digit) rather than reimplementing anything
     # from it - assert the loaded module actually has what inference.py
     # relies on, and that its constants agree with what got copied up into
@@ -52,10 +52,10 @@ def test_load_feature_engineering_module_exposes_expected_api():
 
 def test_model_artifacts_loaded_at_import_match_the_model_registry():
     # _load_model_artifacts() already ran once at import time against the
-    # real outputs/05_models/ - every model in stage 05's registry (models
-    # trained on the current data) is loaded, and nothing else (stage 05
+    # real outputs/04_models/ - every model in stage 04's registry (models
+    # trained on the current data) is loaded, and nothing else (stage 04
     # deletes models trained on other data).
-    registry = json.loads((inference.MODELS_DIR / "05_model_registry.json").read_text())
+    registry = json.loads((inference.MODELS_DIR / "04_model_registry.json").read_text())
     assert set(inference._MODELS.keys()) == set(registry)
     assert len(inference._BASE_COLS) > 0
     assert len(inference._FEATURE_COLS) > len(inference._BASE_COLS)  # + _missing indicator cols
@@ -65,18 +65,18 @@ def test_model_artifacts_loaded_at_import_match_the_model_registry():
 def test_load_model_artifacts_skips_missing_model_files(tmp_path, monkeypatch):
     """_load_model_artifacts's `if path.exists(): models[key] = ...` guard
     is the only branch that can't be exercised by the real, fully-populated
-    outputs/05_models/ directory - build a deliberately incomplete one."""
+    outputs/04_models/ directory - build a deliberately incomplete one."""
     import shutil
     import joblib
 
     real_dir = inference.MODELS_DIR
-    tmp_models = tmp_path / "05_models"
+    tmp_models = tmp_path / "04_models"
     tmp_models.mkdir()
-    shutil.copy(real_dir / "05_feature_columns.json", tmp_models / "05_feature_columns.json")
-    shutil.copy(real_dir / "05_imputer.pkl", tmp_models / "05_imputer.pkl")
+    shutil.copy(real_dir / "04_feature_columns.json", tmp_models / "04_feature_columns.json")
+    shutil.copy(real_dir / "04_imputer.pkl", tmp_models / "04_imputer.pkl")
     # Only xgboost's model file exists; adaboost_dt/_rf are deliberately absent.
     joblib.dump({"stub": "not a real model, just needs to be loadable"},
-                tmp_models / "05_model_xgboost.pkl")
+                tmp_models / "04_model_xgboost.pkl")
 
     monkeypatch.setattr(inference, "MODELS_DIR", tmp_models)
     feature_cols, base_cols, nan_source_cols, imputer, models = inference._load_model_artifacts()
@@ -97,7 +97,7 @@ def test_check_model_matches_schema_rejects_a_model_from_another_run():
 
 
 def test_load_calibrators_skips_models_without_one(tmp_path, monkeypatch):
-    (tmp_path / "05_calibrator_xgboost.json").write_text('{"method": "platt", "coef": [1.0], "intercept": 0.0}')
+    (tmp_path / "04_calibrator_xgboost.json").write_text('{"method": "platt", "coef": [1.0], "intercept": 0.0}')
     monkeypatch.setattr(inference, "MODELS_DIR", tmp_path)
     cals = inference._load_calibrators()
     assert set(cals) == {"xgboost"}
@@ -149,10 +149,10 @@ def test_compute_live_features_real_catalog_matches_warmed_cache():
     # second ~15s read of it.
     assert inference._cache["forecast_df"] is not None
     real_cells = inference._cache["forecast_df"][["cell_lat", "cell_lon"]].drop_duplicates()
-    # Same active-cell count stage 04 reported for the matrix the models were
+    # Same active-cell count stage 03 reported for the matrix the models were
     # trained on (was hard-coded as 372, which went stale when the catalog
     # was refreshed on 2026-09-28 and the count became 375).
-    report = json.loads((inference.ROOT / "outputs/04_features/04_feature_engineering_report.json").read_text())
+    report = json.loads((inference.ROOT / "outputs/03_features/03_feature_engineering_report.json").read_text())
     assert len(real_cells) == report["n_active_cells"]
 
 
@@ -311,12 +311,12 @@ def test_get_recent_significant_quakes_wider_window_has_at_least_as_many():
 def test_get_model_metrics():
     result = inference.get_model_metrics()
     assert set(result.keys()) == {"metrics", "best_model", "justification"}
-    # stage 06 and the dashboard pick the same model (lowest validation log-loss)
+    # stage 05 and the dashboard pick the same model (lowest validation log-loss)
     assert result["best_model"] == inference.MODEL_KEYS[inference.BEST_MODEL_KEY][0]
     assert isinstance(result["metrics"], dict)
     assert isinstance(result["justification"], str) and result["justification"]
 
 
 def test_model_display_names():
-    registry = json.loads((inference.MODELS_DIR / "05_model_registry.json").read_text())
+    registry = json.loads((inference.MODELS_DIR / "04_model_registry.json").read_text())
     assert inference.model_display_names() == {k: e["display_name"] for k, e in registry.items()}

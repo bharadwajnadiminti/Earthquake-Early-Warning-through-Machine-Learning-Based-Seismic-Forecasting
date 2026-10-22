@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """
-09_backtest.py
+06_backtest.py
 
 Walk-forward backtest: pick N random past cutoff dates, train on everything
 knowable up to each cutoff, forecast the following FORECAST_HORIZON_DAYS,
 and score those forecasts against what actually happened.
 
 --------------------------------------------------------------------------
-WHY THIS EXISTS (and what it adds over stage 06)
+WHY THIS EXISTS (and what it adds over stage 05)
 --------------------------------------------------------------------------
-Stage 06 evaluates one fixed model on one held-out test block. This stage
+Stage 05 evaluates one fixed model on one held-out test block. This stage
 instead re-fits the model from scratch at N independent points in time and
 scores each one's next-7-day forecast against the real catalog - how the
 model would actually be used operationally: "retrain on everything I know
@@ -32,14 +32,14 @@ applied per horizon (scripts/common.py's wide layout keeps one row per
 (cell, day) with seven labels, so a row can be usable at h=2 but not yet at
 h=7). This is asserted below, not just commented.
 
-Features are safe by construction: every stage-04 feature is a trailing
+Features are safe by construction: every stage-03 feature is a trailing
 window / expanding count / decayed sum over events at or before its own
 row's day. Static per-cell quantities (active cells, Mc) use events up to
 common.TRAIN_END, which is before every cutoff here.
 
 The median imputer is re-fit on each cutoff's own training slice.
 
-CALIBRATION (mirrors stage 05): the last CALIB_FRAC of each cutoff's
+CALIBRATION (mirrors stage 04): the last CALIB_FRAC of each cutoff's
 training days is held out as a calibration slice, with a
 FORECAST_HORIZON_DAYS purge so no fit-example label overlaps it. The model
 is fit on the earlier examples, scripts/calibration.py's calibrator on the
@@ -52,21 +52,21 @@ is in the past.
 --------------------------------------------------------------------------
 HYPERPARAMETERS
 --------------------------------------------------------------------------
-The boosted-tree model with the best validation log-loss in stage 05's
+The boosted-tree model with the best validation log-loss in stage 04's
 registry (XGBoost or LightGBM - library, horizon kind, hyperparameters and
 number of trees all held fixed) is refit at each origin: standard walk-
 forward practice; re-running the search per cutoff would multiply the cost.
-Neural nets and AdaBoost are not refit per cutoff (cost); stage 06 scores
+Neural nets and AdaBoost are not refit per cutoff (cost); stage 05 scores
 them on the held-out test split.
 
-Input:  ../outputs/04_features/04_feature_matrix.parquet
-        ../outputs/05_models/05_model_registry.json
-Output: ../outputs/09_backtest/09_backtest_per_horizon.csv
-        ../outputs/09_backtest/09_backtest_per_date.csv
-        ../outputs/09_backtest/09_backtest_top_cells.csv
-        ../outputs/09_backtest/09_backtest_summary.json
-        ../outputs/09_backtest/09_backtest_reliability.png
-        ../outputs/09_backtest/09_backtest_skill_by_horizon.png
+Input:  ../outputs/03_features/03_feature_matrix.parquet
+        ../outputs/04_models/04_model_registry.json
+Output: ../outputs/06_backtest/06_backtest_per_horizon.csv
+        ../outputs/06_backtest/06_backtest_per_date.csv
+        ../outputs/06_backtest/06_backtest_top_cells.csv
+        ../outputs/06_backtest/06_backtest_summary.json
+        ../outputs/06_backtest/06_backtest_reliability.png
+        ../outputs/06_backtest/06_backtest_skill_by_horizon.png
 """
 
 import argparse
@@ -89,7 +89,7 @@ RANDOM_SEED = 42
 FORECAST_HORIZON_DAYS = common.FORECAST_HORIZON_DAYS
 TOP_N_CELLS = 10          # "of the N riskiest cells, how many actually had an event"
 CALIB_FRAC = 0.15         # tail of each cutoff's training days held out to fit the calibrator
-NEG_RATE = 1.0            # negative downsampling for the per-cutoff fit (1 = none, as stage 05)
+NEG_RATE = 1.0            # negative downsampling for the per-cutoff fit (1 = none, as stage 04)
 
 
 def usable_rows(wide, T, h):
@@ -125,10 +125,10 @@ def safe_ap(y, p):
 
 
 def main():
-    p = argparse.ArgumentParser(description="Walk-forward backtest at N random test-period cutoffs (stage 09).")
+    p = argparse.ArgumentParser(description="Walk-forward backtest at N random test-period cutoffs (stage 06).")
     p.add_argument("--features", type=str, default=common.FEATURE_MATRIX_PATH)
-    p.add_argument("--models-dir", type=str, default="../outputs/05_models")
-    p.add_argument("--outdir", type=str, default="../outputs/09_backtest")
+    p.add_argument("--models-dir", type=str, default="../outputs/04_models")
+    p.add_argument("--outdir", type=str, default="../outputs/06_backtest")
     p.add_argument("--n-dates", type=int, default=10)
     p.add_argument("--seed", type=int, default=RANDOM_SEED)
     p.add_argument("--n-jobs", type=int, default=-1)
@@ -148,7 +148,7 @@ def main():
     with open(Path(args.models_dir) / trees[key]["params_file"], encoding="utf-8") as f:
         info = json.load(f)
     library, kind, params, n_trees = info["library"], info["kind"], dict(info["params"]), info["n_estimators_used"]
-    print(f"Refitting stage 05's best boosted-tree model per cutoff: {trees[key]['display_name']} "
+    print(f"Refitting stage 04's best boosted-tree model per cutoff: {trees[key]['display_name']} "
           f"({kind}, {n_trees} trees, params {params})")
 
     base_cols = common.base_feature_columns(df.columns)
@@ -187,14 +187,14 @@ def main():
 
         Xfit, yfit, wfit, _ = examples(fit_wide, fit_end, prep, NEG_RATE, rng, kind)
         fit_params = dict(params)
-        if fit_params.get("scale_pos_weight", 1.0) != 1.0:   # weighted in stage 05: recompute for this slice
+        if fit_params.get("scale_pos_weight", 1.0) != 1.0:   # weighted in stage 04: recompute for this slice
             fit_params["scale_pos_weight"] = float((yfit == 0).sum() / max((yfit == 1).sum(), 1))
         model = model_search.build_model(library, fit_params, kind, feature_order, n_estimators=n_trees,
                                          n_jobs=args.n_jobs, early=False)
         model.fit(Xfit, yfit, sample_weight=wfit)
 
         # calibrate the cumulative forecast on the held-out slice (rows whose
-        # 7-day label is known by T), with the same allowed maps as stage 05
+        # 7-day label is known by T), with the same allowed maps as stage 04
         cal_rows = usable_rows(cal_wide, T, FORECAST_HORIZON_DAYS)
         cal_raw = common.predict_cumulative(model, "hazard" if kind == "hazard" else "cumulative", cal_rows, *prep)
         ycal = cal_rows[common.TARGET_COLS].to_numpy()
@@ -252,9 +252,9 @@ def main():
     ph = pd.DataFrame(per_horizon)
     pdt = pd.DataFrame(per_date)
     tc = pd.DataFrame(top_cells)
-    ph.to_csv(outdir / "09_backtest_per_horizon.csv", index=False)
-    pdt.to_csv(outdir / "09_backtest_per_date.csv", index=False)
-    tc.to_csv(outdir / "09_backtest_top_cells.csv", index=False)
+    ph.to_csv(outdir / "06_backtest_per_horizon.csv", index=False)
+    pdt.to_csv(outdir / "06_backtest_per_date.csv", index=False)
+    tc.to_csv(outdir / "06_backtest_top_cells.csv", index=False)
 
     print("\n" + "=" * 78)
     print("PER-DATE SUMMARY (each row = an independent model, retrained from scratch)")
@@ -276,7 +276,7 @@ def main():
         "cutoffs": [pd.Timestamp(c).date().isoformat() for c in cutoffs],
         "cutoff_window": "test period only (after common.VAL_END)",
         "horizon_days": FORECAST_HORIZON_DAYS,
-        "model": f"{trees[key]['display_name']} ({kind}), stage 05 hyperparameters held fixed, refit per cutoff",
+        "model": f"{trees[key]['display_name']} ({kind}), stage 04 hyperparameters held fixed, refit per cutoff",
         "calibration": f"per cutoff, fit on the last {CALIB_FRAC:.0%} of training days (purged)",
         "mean_roc_auc": float(pdt["roc_auc"].mean()), "std_roc_auc": float(pdt["roc_auc"].std()),
         "min_roc_auc": float(pdt["roc_auc"].min()), "max_roc_auc": float(pdt["roc_auc"].max()),
@@ -286,7 +286,7 @@ def main():
         "roc_auc_baseline": 0.5,
         f"mean_precision_at_top{TOP_N_CELLS}": float(ph[f"precision_at_top{TOP_N_CELLS}"].mean()),
     }
-    with open(outdir / "09_backtest_summary.json", "w", encoding="utf-8") as f:
+    with open(outdir / "06_backtest_summary.json", "w", encoding="utf-8") as f:
         json.dump(summary, f, indent=2)
 
     print("\n" + "=" * 78)
@@ -312,7 +312,7 @@ def main():
     ax.set_title(f"Walk-forward skill by horizon ({len(cutoffs)} random cutoffs, retrained each time)")
     ax.legend()
     fig.tight_layout()
-    fig.savefig(outdir / "09_backtest_skill_by_horizon.png", dpi=150)
+    fig.savefig(outdir / "06_backtest_skill_by_horizon.png", dpi=150)
     plt.close(fig)
 
     fig, ax = plt.subplots(figsize=(6, 6))
@@ -329,7 +329,7 @@ def main():
     ax.set_title("Predicted vs actual, per cutoff date")
     ax.legend()
     fig.tight_layout()
-    fig.savefig(outdir / "09_backtest_reliability.png", dpi=150)
+    fig.savefig(outdir / "06_backtest_reliability.png", dpi=150)
     plt.close(fig)
 
     print(f"\nAll backtest artifacts written to: {outdir.resolve()}")

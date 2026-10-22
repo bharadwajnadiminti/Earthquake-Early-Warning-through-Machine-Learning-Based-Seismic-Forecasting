@@ -2,14 +2,14 @@
 """
 common.py
 
-Configuration and helpers shared by stages 04, 05, 06, 09 and
-08_webapp/inference.py, so the split dates, the horizon set and the
+Configuration and helpers shared by stages 03, 04, 05, 06 and
+webapp/inference.py, so the split dates, the horizon set and the
 "wide -> long" expansion are defined exactly once.
 
 --------------------------------------------------------------------------
 WIDE FEATURE MATRIX
 --------------------------------------------------------------------------
-Stage 04 writes ONE row per (cell, origin day) with the features and seven
+Stage 03 writes ONE row per (cell, origin day) with the features and seven
 cumulative labels target_h1..target_h7 (target_h{h} = 1 if >= 1 target-
 magnitude event occurs in the cell during (day, day + h]). The earlier
 "long" layout repeated every feature row seven times, once per
@@ -48,7 +48,7 @@ results from different runs are comparable.
 The 7-day purge at each boundary means no training label is computed from
 events inside the validation period, and no validation label from events
 inside the test period. Static per-cell quantities (active-cell selection,
-completeness magnitude Mc) use only events up to TRAIN_END - see stage 04.
+completeness magnitude Mc) use only events up to TRAIN_END - see stage 03.
 """
 
 import numpy as np
@@ -63,7 +63,7 @@ TRAIN_END = pd.Timestamp("2026-03-31", tz="UTC")
 VAL_END = pd.Timestamp("2026-07-15", tz="UTC")
 PURGE = pd.Timedelta(days=FORECAST_HORIZON_DAYS)
 
-FEATURE_MATRIX_PATH = "../outputs/04_features/04_feature_matrix.parquet"
+FEATURE_MATRIX_PATH = "../outputs/03_features/03_feature_matrix.parquet"
 
 
 def split_masks(day):

@@ -2,7 +2,7 @@
 """
 model_search.py
 
-Step-4 model search used by stage 05 (imported; not a pipeline stage):
+Step-4 model search used by stage 04 (imported; not a pipeline stage):
 a randomised hyperparameter search over XGBoost and LightGBM that also
 searches the HORIZON handling (scripts/common.py):
 
@@ -24,7 +24,7 @@ touched.
 
 Hold-out: the trials fit on the first 75% of training days and are scored
 on the last SEARCH_HOLDOUT_FRAC, with a 7-day purge in between. The chosen
-configuration is then refit on all training examples in stage 05.
+configuration is then refit on all training examples in stage 04.
 """
 
 import time

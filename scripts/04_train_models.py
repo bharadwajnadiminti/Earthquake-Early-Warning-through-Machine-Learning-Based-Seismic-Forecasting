@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-05_train_models.py
+04_train_models.py
 
 Trains and calibrates every candidate model on the chronological train
-split and registers them in outputs/05_models/05_model_registry.json
-(read by stages 06, 09 and the web app through scripts/model_registry.py).
+split and registers them in outputs/04_models/04_model_registry.json
+(read by stages 05, 06 and the web app through scripts/model_registry.py).
 
 --------------------------------------------------------------------------
 MODELS
@@ -54,16 +54,16 @@ best model, so test results never influence the choice.
 SPLIT / LEAKAGE CONTROL
 --------------------------------------------------------------------------
 Fixed-date chronological split (common.split_masks) with 7-day purges;
-imputer fit on the train split only; feature leakage checked in stage 04
+imputer fit on the train split only; feature leakage checked in stage 03
 (every feature is causal). Artifacts of models not trained on the current
 data are deleted, so nothing stale is ever presented.
 
-Input:  ../outputs/04_features/04_feature_matrix.parquet, 04_daily_sequences.npz
-Output: ../outputs/05_models/05_model_registry.json
-        ../outputs/05_models/05_model_<key>.pkl | .keras (+ _prep.json)
-        ../outputs/05_models/05_calibrator_<key>.json
-        ../outputs/05_models/05_search_results.csv, 05_<key>_params.json
-        ../outputs/05_models/05_imputer.pkl, 05_feature_columns.json, 05_split_summary.json
+Input:  ../outputs/03_features/03_feature_matrix.parquet, 03_daily_sequences.npz
+Output: ../outputs/04_models/04_model_registry.json
+        ../outputs/04_models/04_model_<key>.pkl | .keras (+ _prep.json)
+        ../outputs/04_models/04_calibrator_<key>.json
+        ../outputs/04_models/04_search_results.csv, 04_<key>_params.json
+        ../outputs/04_models/04_imputer.pkl, 04_feature_columns.json, 04_split_summary.json
 """
 
 import argparse
@@ -115,10 +115,10 @@ def calibrate(raw_val, val, kind):
 
 
 def main():
-    p = argparse.ArgumentParser(description="Train, calibrate and register all models (stage 05).")
+    p = argparse.ArgumentParser(description="Train, calibrate and register all models (stage 04).")
     p.add_argument("--input", type=str, default=common.FEATURE_MATRIX_PATH)
     p.add_argument("--sequences", type=str, default=model_registry.SEQUENCES_PATH)
-    p.add_argument("--outdir", type=str, default="../outputs/05_models")
+    p.add_argument("--outdir", type=str, default="../outputs/04_models")
     p.add_argument("--skip", type=str, default="",
                    help=f"Comma-separated keys to skip (any of {ALL_KEYS}; 'nn' skips all neural nets).")
     p.add_argument("--search-trials", type=int, default=SEARCH_TRIALS)
@@ -149,11 +149,11 @@ def main():
     print(f"{len(feature_order)} model inputs; missing-indicator + median imputation for {nan_cols}")
 
     artifacts = [
-        (outdir / "05_imputer.pkl", lambda p: joblib.dump(imputer, p)),
-        (outdir / "05_feature_columns.json", lambda p: _write_json(p, {
+        (outdir / "04_imputer.pkl", lambda p: joblib.dump(imputer, p)),
+        (outdir / "04_feature_columns.json", lambda p: _write_json(p, {
             "feature_columns": feature_order, "base_columns": base_cols,
             "nan_indicator_source_columns": nan_cols, "layout": "wide (see scripts/common.py)"})),
-        (outdir / "05_split_summary.json", lambda p: _write_json(p, {
+        (outdir / "04_split_summary.json", lambda p: _write_json(p, {
             "train_rows": int(len(train)), "val_rows": int(len(val)), "test_rows": int(len(test)),
             "rows_are": "(cell, origin day); x7 horizon_day examples each",
             "train_date_range": [str(train["day"].min()), str(train["day"].max())],
@@ -170,7 +170,7 @@ def main():
 
     def register(key, entry, raw_val, model_writers, files):
         cal, score = calibrate(raw_val, val, entry["kind"])
-        entry.update({"display_name": DISPLAY[key], "calibrator": f"05_calibrator_{key}.json",
+        entry.update({"display_name": DISPLAY[key], "calibrator": f"04_calibrator_{key}.json",
                       "val_log_loss": score, "data_fingerprint": fingerprint,
                       "trained_at": pd.Timestamp.now(tz="UTC").isoformat()})
         registry[key] = entry
@@ -184,7 +184,7 @@ def main():
         t0 = time.time()
         results, best = model_search.random_search(train, prep, args.search_trials, neg_rate=1.0,
                                                    seed=RANDOM_SEED, libraries=libs)
-        artifacts.append((outdir / "05_search_results.csv", lambda p: results.to_csv(p, index=False)))
+        artifacts.append((outdir / "04_search_results.csv", lambda p: results.to_csv(p, index=False)))
         print(f"Search done in {time.time() - t0:.0f}s")
         for lib in libs:
             b = best[lib]
@@ -203,10 +203,10 @@ def main():
             raw_val = common.predict_cumulative(model, "hazard" if b["kind"] == "hazard" else "cumulative", val, *prep)
             info = {"library": lib, "kind": b["kind"], "params": params, "n_estimators_used": model.best_n_,
                     "search_holdout_log_loss": b["holdout_log_loss"], "search_holdout_pr_auc": b["holdout_pr_auc"]}
-            register(lib, {"family": "boosted_trees", "kind": b["kind"], "file": f"05_model_{lib}.pkl",
-                           "prep_file": None, "params_file": f"05_{lib}_params.json"}, raw_val,
+            register(lib, {"family": "boosted_trees", "kind": b["kind"], "file": f"04_model_{lib}.pkl",
+                           "prep_file": None, "params_file": f"04_{lib}_params.json"}, raw_val,
                      [lambda p, m=model: joblib.dump(m, p), lambda p, i=info: _write_json(p, i)],
-                     [f"05_model_{lib}.pkl", f"05_{lib}_params.json"])
+                     [f"04_model_{lib}.pkl", f"04_{lib}_params.json"])
 
     # ---------------------------------------------------------- 3-4. AdaBoost, tuned params, subsample
     ada_specs = {
@@ -241,10 +241,10 @@ def main():
             raw_val = common.predict_cumulative(model, "cumulative", val, *prep)
             info = {"params": params, "sample_frac": ADABOOST_SAMPLE_FRAC, "fit_examples": int(len(ys)),
                     "params_source": "earlier full GridSearchCV over the proposal's grid (commit f238509)"}
-            register(key, {"family": "adaboost", "kind": "cumulative", "file": f"05_model_{key}.pkl",
-                           "prep_file": None, "params_file": f"05_{key}_params.json"}, raw_val,
+            register(key, {"family": "adaboost", "kind": "cumulative", "file": f"04_model_{key}.pkl",
+                           "prep_file": None, "params_file": f"04_{key}_params.json"}, raw_val,
                      [lambda p, m=model: joblib.dump(m, p), lambda p, i=info: _write_json(p, i)],
-                     [f"05_model_{key}.pkl", f"05_{key}_params.json"])
+                     [f"04_model_{key}.pkl", f"04_{key}_params.json"])
 
     # ---------------------------------------------------------- 5-9. neural networks
     nn_keys = [f"nn_{a}" for a in NEURAL_ARCHS if f"nn_{a}" not in skip]
@@ -261,10 +261,10 @@ def main():
             print(f"  {net.epochs_trained} epochs, best val BCE {net.best_val_loss:.5f} ({timings[key]:.0f}s)")
             raw_val = net.predict_cumulative(val, store if arch != "mlp" else None)
             register(key, {"family": "neural_net", "kind": "multihorizon_nn", "arch": arch,
-                           "file": f"05_model_{key}.keras", "prep_file": f"05_model_{key}_prep.json",
+                           "file": f"04_model_{key}.keras", "prep_file": f"04_model_{key}_prep.json",
                            "epochs_trained": net.epochs_trained},
-                     raw_val, [lambda p, n=net, k=key: n.save(p, outdir / f"05_model_{k}_prep.json")],
-                     [f"05_model_{key}.keras"])
+                     raw_val, [lambda p, n=net, k=key: n.save(p, outdir / f"04_model_{k}_prep.json")],
+                     [f"04_model_{key}.keras"])
 
     # ---------------------------------------------------------- registry, stale models, write
     reg_path = outdir / model_registry.REGISTRY_FILE
@@ -272,11 +272,10 @@ def main():
     for key, entry in old.items():
         if key not in registry and entry.get("data_fingerprint") == fingerprint:
             registry[key] = entry      # skipped this run but trained on the same data: keep
-    keep_prefixes = tuple(f"05_model_{k}" for k in registry)
-    stale = [f for f in outdir.glob("05_model_*") if f.is_file() and f.name != model_registry.REGISTRY_FILE
+    keep_prefixes = tuple(f"04_model_{k}" for k in registry)
+    stale = [f for f in outdir.glob("04_model_*") if f.is_file() and f.name != model_registry.REGISTRY_FILE
              and not any(f.name in (f"{pre}.pkl", f"{pre}.keras", f"{pre}_prep.json") for pre in keep_prefixes)]
-    stale += [f for f in outdir.glob("05_calibrator_*.json") if f.stem[len("05_calibrator_"):] not in registry]
-    stale += [outdir / n for n in ("05_xgboost_best_params.json", "05_xgboost_cv_results.csv") if (outdir / n).exists()]
+    stale += [f for f in outdir.glob("04_calibrator_*.json") if f.stem[len("04_calibrator_"):] not in registry]
     for f in stale:
         f.unlink()
     if stale:
@@ -284,7 +283,7 @@ def main():
               f"{sorted(f.name for f in stale)}")
     best = model_registry.best_key(registry)
     artifacts.append((reg_path, lambda p: _write_json(p, registry)))
-    artifacts.append((outdir / "05_training_timings.json", lambda p: _write_json(p, timings)))
+    artifacts.append((outdir / "04_training_timings.json", lambda p: _write_json(p, timings)))
     print(f"\nWriting {len(artifacts)} artifacts ...")
     for path, writer in artifacts:
         writer(path)

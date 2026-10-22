@@ -1,26 +1,26 @@
 #!/usr/bin/env python3
 """
-06_evaluate_models.py
+05_evaluate_models.py
 
-Evaluates the three tuned models from stage 05 on the held-out, never-seen
+Evaluates the three tuned models from stage 04 on the held-out, never-seen
 TEST split (chronologically after train and val, with the same 7-day purge
-gap applied in stage 05), and picks a best model.
+gap applied in stage 04), and picks a best model.
 
-Models: every model in outputs/05_models/05_model_registry.json (boosted
+Models: every model in outputs/04_models/04_model_registry.json (boosted
 trees, AdaBoost, neural nets), predicted through scripts/model_registry.py
-- the same code path stage 09 and the web app use.
+- the same code path stage 06 and the web app use.
 
 BEST MODEL: the model with the lowest calibrated log-loss on the
-validation hold-out (recorded by stage 05). The test split is reported for
+validation hold-out (recorded by stage 04). The test split is reported for
 every model but is NOT used to choose one - picking the model with the best
 test score would make that test score optimistic.
 
 Probabilities: each model's raw score is passed through its validation-fit
-calibration map (outputs/05_models/05_calibrator_<name>.json, see
+calibration map (outputs/04_models/04_calibrator_<name>.json, see
 scripts/calibration.py) and every metric below is computed on the
 CALIBRATED probability. The uncalibrated scores are still scored and saved
-(06_calibration_effect.csv, and an "uncalibrated" entry per model in
-06_evaluation_metrics.json) so the effect of calibration is visible.
+(05_calibration_effect.csv, and an "uncalibrated" entry per model in
+05_evaluation_metrics.json) so the effect of calibration is visible.
 
 For each model: ROC-AUC, PR-AUC (average precision), precision/recall/F1
 (at threshold 0.5, and at the threshold that maximizes F1 on the test set,
@@ -29,24 +29,24 @@ calibration curve (+ Brier score). All three are compared in one table.
 ROC curves, PR curves, and feature-importance plots are saved as PNG.
 
 Rows: every (cell, origin day) of the TEST split (common.split_masks) x
-every horizon_day 1..7 - the wide stage-04 matrix is expanded per horizon
+every horizon_day 1..7 - the wide stage-03 matrix is expanded per horizon
 exactly as in training (scripts/common.py), so each test example is scored
 once per horizon_day.
 
-Input:  ../outputs/04_features/04_feature_matrix.parquet
-        ../outputs/05_models/05_model_*.pkl, 05_imputer.pkl, 05_feature_columns.json
-Output: ../outputs/06_metrics/06_evaluation_metrics.json
-        ../outputs/06_metrics/06_evaluation_metrics.csv   (comparison table)
-        ../outputs/06_metrics/06_roc_curves.png
-        ../outputs/06_metrics/06_pr_curves.png
-        ../outputs/06_metrics/06_confusion_matrices.png
-        ../outputs/06_metrics/06_calibration_curves.png
-        ../outputs/06_metrics/06_feature_importance_<model>.png
-        ../outputs/06_metrics/06_best_model.json
-        ../outputs/06_metrics/06_metrics_by_horizon.csv   (per-horizon_day roc_auc/pr_auc/mean predicted risk)
-        ../outputs/06_metrics/06_risk_by_horizon.png      (mean predicted risk vs. horizon_day, all 3 models)
-        ../outputs/06_metrics/06_baseline_metrics.json    (reference forecasts, see baselines.py)
-        ../outputs/06_metrics/06_skill_vs_baselines.csv   (each model scored relative to each baseline)
+Input:  ../outputs/03_features/03_feature_matrix.parquet
+        ../outputs/04_models/04_model_*.pkl, 04_imputer.pkl, 04_feature_columns.json
+Output: ../outputs/05_metrics/05_evaluation_metrics.json
+        ../outputs/05_metrics/05_evaluation_metrics.csv   (comparison table)
+        ../outputs/05_metrics/05_roc_curves.png
+        ../outputs/05_metrics/05_pr_curves.png
+        ../outputs/05_metrics/05_confusion_matrices.png
+        ../outputs/05_metrics/05_calibration_curves.png
+        ../outputs/05_metrics/05_feature_importance_<model>.png
+        ../outputs/05_metrics/05_best_model.json
+        ../outputs/05_metrics/05_metrics_by_horizon.csv   (per-horizon_day roc_auc/pr_auc/mean predicted risk)
+        ../outputs/05_metrics/05_risk_by_horizon.png      (mean predicted risk vs. horizon_day, all 3 models)
+        ../outputs/05_metrics/05_baseline_metrics.json    (reference forecasts, see baselines.py)
+        ../outputs/05_metrics/05_skill_vs_baselines.csv   (each model scored relative to each baseline)
 
 BASELINES: a test ROC-AUC on its own does not show forecasting skill here,
 because knowing which cells are seismically active already ranks rows well.
@@ -95,12 +95,12 @@ COLORS = {"AdaBoost + Decision Tree": "#4C72B0", "AdaBoost + Random Forest": "#D
 
 
 def main():
-    p = argparse.ArgumentParser(description="Evaluate every registered model on the test split (stage 06).")
+    p = argparse.ArgumentParser(description="Evaluate every registered model on the test split (stage 05).")
     p.add_argument("--features", type=str, default=common.FEATURE_MATRIX_PATH)
-    p.add_argument("--models-dir", type=str, default="../outputs/05_models")
-    p.add_argument("--outdir", type=str, default="../outputs/06_metrics")
-    p.add_argument("--catalog", type=str, default="../outputs/03_processed/03_cleaned_catalog.csv",
-                   help="Cleaned catalog (stage 03), needed by the ETAS baseline.")
+    p.add_argument("--models-dir", type=str, default="../outputs/04_models")
+    p.add_argument("--outdir", type=str, default="../outputs/05_metrics")
+    p.add_argument("--catalog", type=str, default="../outputs/02_processed/02_cleaned_catalog.csv",
+                   help="Cleaned catalog (stage 02), needed by the ETAS baseline.")
     p.add_argument("--mag-threshold", type=float, default=4.5)
     p.add_argument("--sequences", type=str, default=model_registry.SEQUENCES_PATH)
     args = p.parse_args()
@@ -118,12 +118,12 @@ def main():
           f"{len(yte):,} examples, {test['day'].min().date()} -> {test['day'].max().date()}, "
           f"positive rate={yte.mean():.4f}")
 
-    with open(models_dir / "05_feature_columns.json", encoding="utf-8") as f:
+    with open(models_dir / "04_feature_columns.json", encoding="utf-8") as f:
         feat_info = json.load(f)
     feature_cols = feat_info["feature_columns"]
     base_cols = feat_info["base_columns"]
     nan_source_cols = feat_info["nan_indicator_source_columns"]
-    imputer = joblib.load(models_dir / "05_imputer.pkl")
+    imputer = joblib.load(models_dir / "04_imputer.pkl")
     prep = (base_cols, nan_source_cols, imputer, feature_cols)
 
     results = {}
@@ -213,13 +213,13 @@ def main():
                 ax.set_ylabel("Feature")
                 fig.tight_layout()
                 safe_name = name.lower().replace(" ", "_").replace("+", "").replace("__", "_")
-                fig.savefig(outdir / f"06_feature_importance_{safe_name}.png", dpi=150)
+                fig.savefig(outdir / f"05_feature_importance_{safe_name}.png", dpi=150)
                 plt.close(fig)
         except Exception as e:
             print(f"  (feature importance plot skipped: {e})")
 
     calib_df = pd.DataFrame(calibration_rows)
-    calib_df.to_csv(outdir / "06_calibration_effect.csv", index=False)
+    calib_df.to_csv(outdir / "05_calibration_effect.csv", index=False)
     print("\n=== Calibration effect (raw score vs validation-fit calibrated probability) ===")
     print(calib_df.round(4).to_string(index=False))
 
@@ -234,11 +234,11 @@ def main():
             "brier_score": m["brier_score"], "log_loss": m["log_loss"],
         })
     comp_df = pd.DataFrame(comp_rows).sort_values("val_log_loss")
-    comp_df.to_csv(outdir / "06_evaluation_metrics.csv", index=False)
+    comp_df.to_csv(outdir / "05_evaluation_metrics.csv", index=False)
     print("\n=== Model comparison (sorted by VALIDATION log-loss - the selection criterion) ===")
     print(comp_df.to_string(index=False))
 
-    with open(outdir / "06_evaluation_metrics.json", "w", encoding="utf-8") as f:
+    with open(outdir / "05_evaluation_metrics.json", "w", encoding="utf-8") as f:
         json.dump(results, f, indent=2)
 
     # --- best model selection --------------------------------------------------
@@ -263,7 +263,7 @@ def main():
         "metrics": best_metrics,
         "comparison_table": comp_rows,
     }
-    with open(outdir / "06_best_model.json", "w", encoding="utf-8") as f:
+    with open(outdir / "05_best_model.json", "w", encoding="utf-8") as f:
         json.dump(best_model_report, f, indent=2)
     print(f"\nBest model: {best_name}")
     print(justification)
@@ -295,7 +295,7 @@ def main():
         m = baseline_metrics[bname]
         print(f"  {bname}: ROC-AUC={m['roc_auc']:.4f}  PR-AUC={m['pr_auc']:.4f}  "
               f"Brier={m['brier']:.4f}  LogLoss={m['log_loss']:.4f}")
-    with open(outdir / "06_baseline_metrics.json", "w", encoding="utf-8") as f:
+    with open(outdir / "05_baseline_metrics.json", "w", encoding="utf-8") as f:
         json.dump({"metrics": baseline_metrics, "fitted_params": baseline_params}, f, indent=2)
 
     skill_rows = []
@@ -304,12 +304,12 @@ def main():
         for bname, bm in baseline_metrics.items():
             skill_rows.append({"model": name, "reference": bname, **baselines.skill_vs_reference(mm, bm)})
     skill_df = pd.DataFrame(skill_rows)
-    skill_df.to_csv(outdir / "06_skill_vs_baselines.csv", index=False)
+    skill_df.to_csv(outdir / "05_skill_vs_baselines.csv", index=False)
     print("\n=== Skill relative to baselines (BSS>0 / info gain>0 = better than the reference) ===")
     print(skill_df.round(4).to_string(index=False))
 
     # --- per-horizon-day breakdown ----------------------------------------------
-    # Direct evidence that the multi-horizon target (stage 04) actually fixed
+    # Direct evidence that the multi-horizon target (stage 03) actually fixed
     # the "forecast looks the same at every day-ahead" problem: if it worked,
     # mean predicted risk should climb monotonically with horizon_day (longer
     # window = more chances for an event), and should differ visibly between
@@ -330,7 +330,7 @@ def main():
             }
             horizon_rows.append(row)
     horizon_df = pd.DataFrame(horizon_rows)
-    horizon_df.to_csv(outdir / "06_metrics_by_horizon.csv", index=False)
+    horizon_df.to_csv(outdir / "05_metrics_by_horizon.csv", index=False)
     print("\n=== Per-horizon-day breakdown (evidence the horizon signal is genuinely learned) ===")
     print(horizon_df.to_string(index=False))
 
@@ -348,10 +348,10 @@ def main():
     ax.set_title("Predicted risk vs. forecast horizon\n(rising, non-flat curve = day-by-day variation works)")
     ax.legend()
     fig.tight_layout()
-    fig.savefig(outdir / "06_risk_by_horizon.png", dpi=150)
+    fig.savefig(outdir / "05_risk_by_horizon.png", dpi=150)
     plt.close(fig)
-    print(f"Per-horizon breakdown written to: {outdir / '06_metrics_by_horizon.csv'}, "
-          f"{outdir / '06_risk_by_horizon.png'}")
+    print(f"Per-horizon breakdown written to: {outdir / '05_metrics_by_horizon.csv'}, "
+          f"{outdir / '05_risk_by_horizon.png'}")
 
     # --- plots ------------------------------------------------------------------
     fig, ax = plt.subplots(figsize=(7, 6))
@@ -365,7 +365,7 @@ def main():
     ax.set_title("ROC Curves — Test Set")
     ax.legend(loc="lower right", fontsize=8)
     fig.tight_layout()
-    fig.savefig(outdir / "06_roc_curves.png", dpi=150)
+    fig.savefig(outdir / "05_roc_curves.png", dpi=150)
     plt.close(fig)
 
     fig, ax = plt.subplots(figsize=(7, 6))
@@ -380,7 +380,7 @@ def main():
     ax.set_title("Precision-Recall Curves — Test Set")
     ax.legend(loc="upper right", fontsize=8)
     fig.tight_layout()
-    fig.savefig(outdir / "06_pr_curves.png", dpi=150)
+    fig.savefig(outdir / "05_pr_curves.png", dpi=150)
     plt.close(fig)
 
     n_models = len(results)
@@ -394,7 +394,7 @@ def main():
         ax.set_title(name)
     fig.suptitle("Confusion Matrices @ threshold=0.5 — Test Set")
     fig.tight_layout()
-    fig.savefig(outdir / "06_confusion_matrices.png", dpi=150)
+    fig.savefig(outdir / "05_confusion_matrices.png", dpi=150)
     plt.close(fig)
 
     fig, axes = plt.subplots(1, 2, figsize=(13, 6))
@@ -415,7 +415,7 @@ def main():
         ax.set_title(f"{title} — test set, 10 quantile bins", fontsize=10)
         ax.legend(loc="upper left", fontsize=8)
     fig.tight_layout()
-    fig.savefig(outdir / "06_calibration_curves.png", dpi=150)
+    fig.savefig(outdir / "05_calibration_curves.png", dpi=150)
     plt.close(fig)
 
     print(f"\nAll evaluation artifacts written to: {outdir.resolve()}")

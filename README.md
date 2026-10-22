@@ -16,26 +16,27 @@ Python 3.14 (`py -3.14` on Windows).
 ```bash
 pip install -r requirements.txt
 cd scripts
-py -3.14 01_fetch_and_update_data.py --start 2025-01-01   # first time; later runs need no args
-py -3.14 03_preprocess.py
-py -3.14 04_feature_engineering.py
-py -3.14 05_train_models.py      # use --skip nn / --skip adaboost_dt,adaboost_rf for quick runs
-py -3.14 06_evaluate_models.py
+py -3.14 01_fetch_data.py --start 2025-01-01   # first time; later runs need no args
+py -3.14 02_preprocess.py
+py -3.14 03_build_features.py
+py -3.14 04_train_models.py      # use --skip nn / --skip adaboost_dt,adaboost_rf for quick runs
+py -3.14 05_evaluate_models.py
+py -3.14 06_backtest.py
 py -3.14 07_generate_report.py   # -> outputs/07_report/07_final_report.md
-py -3.14 09_backtest.py
-cd ../08_webapp && py -3.14 app.py   # http://127.0.0.1:5000 (needs 08_webapp/.google_maps_key)
+cd ../webapp && py -3.14 app.py   # http://127.0.0.1:5000 (needs webapp/.google_maps_key)
 ```
 
 ## Layout
 
 ```
-dataset/      USGS catalog (git-ignored; rebuilt by stage 01)
-scripts/      01-09 pipeline stages + shared modules:
-              common.py (split, wide matrix), baselines.py (cell rate, persistence, ETAS),
-              calibration.py, model_search.py, model_registry.py, deep_models.py (Keras)
-08_webapp/    Flask dashboard + tests
-outputs/      one folder per stage (03-09); large intermediates git-ignored
-Documentations/  project proposal deck
+dataset/   USGS catalog (git-ignored; rebuilt by stage 01)
+scripts/   pipeline stages 01-07, in run order, plus shared modules:
+           common.py (split, wide matrix), baselines.py (cell rate, persistence, ETAS),
+           calibration.py, model_search.py, model_registry.py, deep_models.py (Keras)
+outputs/   one folder per stage (02-07), files prefixed with the stage number;
+           large intermediates git-ignored
+webapp/    Flask dashboard + tests
+docs/      project proposal deck
 ```
 
 ## Method in one paragraph
@@ -55,7 +56,7 @@ log-loss; all are scored on the test period against three baselines
 ## Results
 
 See `outputs/07_report/07_final_report.md` (generated) and
-`outputs/06_metrics/`. Test period 2026-07-16 to 2026-10-14:
+`outputs/05_metrics/`. Test period 2026-07-16 to 2026-10-14:
 
 | Forecast | ROC-AUC | PR-AUC | Brier | Log-loss |
 |---|---|---|---|---|

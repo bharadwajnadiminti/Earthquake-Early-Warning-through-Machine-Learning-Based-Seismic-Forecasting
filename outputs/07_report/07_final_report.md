@@ -20,11 +20,11 @@ Pipeline: seismic data collection -> preprocessing -> feature extraction -> ML m
 - (cell, day) rows dropped (no complete 7-day future window): 2,676
 - **Positive rate by horizon_day** (rises with horizon_day - a longer window gives more chances for an event, and is the reason a single model trained on this can tell "risk by tomorrow" apart from "risk by day 7"): day 1: 1.09%, day 2: 1.89%, day 3: 2.59%, day 4: 3.22%, day 5: 3.80%, day 6: 4.34%, day 7: 4.86%
 
-**Note on formulation:** this is one reasonable, standard choice — not the only one. A finer grid (0.1-0.5 deg) with a shorter horizon over a single well-studied region (e.g. California, Japan) would likely forecast better and be more directly comparable to published regional models; the global/1-degree/7-day choice here maximizes usable positive examples given the ~21-month catalog window available. See scripts/04_feature_engineering.py docstring for the full reasoning.
+**Note on formulation:** this is one reasonable, standard choice — not the only one. A finer grid (0.1-0.5 deg) with a shorter horizon over a single well-studied region (e.g. California, Japan) would likely forecast better and be more directly comparable to published regional models; the global/1-degree/7-day choice here maximizes usable positive examples given the ~21-month catalog window available. See scripts/03_build_features.py docstring for the full reasoning.
 
 ## 2. Features
 
-50 columns total (including `day`, `cell_lat`, `cell_lon`, and `target`). Full data dictionary: `outputs/04_features/04_data_dictionary.csv`.
+50 columns total (including `day`, `cell_lat`, `cell_lon`, and `target`). Full data dictionary: `outputs/03_features/03_data_dictionary.csv`.
 
 | Column | Type | % Missing | Description |
 |---|---|---|---|
@@ -103,7 +103,7 @@ Fixed-date chronological split (`scripts/common.py`; ~70/15/15 of the days), wit
 | AdaBoost + Decision Tree | adaboost      | cumulative      |      0.106151  |  0.906719 | 0.236414 |        0.500674 |    0.144486  | 0.224256 |         0.302819 |     0.0270842 |  0.100225  |
 | AdaBoost + Random Forest | adaboost      | cumulative      |      0.107574  |  0.904592 | 0.262585 |        0        |    0         | 0        |         0.310503 |     0.0274334 |  0.102213  |
 
-Cross-validation inside the train split: model search: fit on the first 75% of train days, scored on the purged last 25% (scripts/model_search.py) (see `scripts/05_train_models.py`).
+Cross-validation inside the train split: model search: fit on the first 75% of train days, scored on the purged last 25% (scripts/model_search.py) (see `scripts/04_train_models.py`).
 
 **Neural net: MLP — best hyperparameters:**
 ```json
@@ -336,7 +336,7 @@ Direct evidence that the multi-horizon target (Section 1) actually gives day-by-
 | Baseline: ETAS (Omori-Utsu)           |             6 | 33294 |          0.0467 |                 0.0435 |    0.9032 |   0.3606 |  0.036  |     0.1279 |
 | Baseline: ETAS (Omori-Utsu)           |             7 | 33294 |          0.0525 |                 0.0485 |    0.9026 |   0.378  |  0.0398 |     0.1388 |
 
-Plot: `outputs/06_metrics/06_risk_by_horizon.png`.
+Plot: `outputs/05_metrics/05_risk_by_horizon.png`.
 
 ## 4c. Skill Relative to Baselines (Test Set)
 
@@ -410,24 +410,24 @@ Neural net: GRU selected as best model: lowest calibrated log-loss on the valida
 | Log-loss | 0.0943 |
 | Confusion matrix @ 0.5 [[TN,FP],[FN,TP]] | [[225079, 262], [6950, 767]] |
 
-Plots: `outputs/06_metrics/06_roc_curves.png`, `06_pr_curves.png`, `06_confusion_matrices.png`, `06_calibration_curves.png`, `06_feature_importance_<model>.png`.
+Plots: `outputs/05_metrics/05_roc_curves.png`, `05_pr_curves.png`, `05_confusion_matrices.png`, `05_calibration_curves.png`, `05_feature_importance_<model>.png`.
 
 ## 6. Forecast Dashboard (Web App)
 
-`08_webapp/` implements the proposal's last two pipeline steps - **forecast output -> early warning alert** - as a local interactive dashboard: a live risk map with a "days ahead" slider (1-7) that now shows a genuinely different, model-predicted probability at each position (see Section 4b - this required the multi-horizon target change in Section 1; an earlier version showed one repeated number at every slider position), plus a per-cell Gutenberg-Richter magnitude readout (most-likely / severe-scenario, not a single deterministic value). It reuses `scripts/04_feature_engineering.py`'s own functions to compute each active cell's current feature row (the one row the training matrix above deliberately omits, since its label isn't knowable yet), so it can never compute a feature differently than the models were trained on. Run with `py -3.14 app.py` from `08_webapp/` -> http://127.0.0.1:5000 (the map needs a Google Maps API key in `08_webapp/.google_maps_key`). See `08_webapp/README.md` for the full feature list.
+`webapp/` implements the proposal's last two pipeline steps - **forecast output -> early warning alert** - as a local interactive dashboard: a live risk map with a "days ahead" slider (1-7) that now shows a genuinely different, model-predicted probability at each position (see Section 4b - this required the multi-horizon target change in Section 1; an earlier version showed one repeated number at every slider position), plus a per-cell Gutenberg-Richter magnitude readout (most-likely / severe-scenario, not a single deterministic value). It reuses `scripts/03_build_features.py`'s own functions to compute each active cell's current feature row (the one row the training matrix above deliberately omits, since its label isn't knowable yet), so it can never compute a feature differently than the models were trained on. Run with `py -3.14 app.py` from `webapp/` -> http://127.0.0.1:5000 (the map needs a Google Maps API key in `webapp/.google_maps_key`). See `webapp/README.md` for the full feature list.
 
 ## 7. Reproducing This Report
 
 ```
 cd scripts
-py -3.14 01_fetch_and_update_data.py
-py -3.14 03_preprocess.py
-py -3.14 04_feature_engineering.py
-py -3.14 05_train_models.py
-py -3.14 06_evaluate_models.py
+py -3.14 01_fetch_data.py
+py -3.14 02_preprocess.py
+py -3.14 03_build_features.py
+py -3.14 04_train_models.py
+py -3.14 05_evaluate_models.py
+py -3.14 06_backtest.py
 py -3.14 07_generate_report.py
-py -3.14 09_backtest.py
-cd ../08_webapp && py -3.14 app.py  # forecast dashboard
+cd ../webapp && py -3.14 app.py  # forecast dashboard
 ```
 
 See the top-level `README.md` for the full pipeline description.

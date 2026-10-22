@@ -6,13 +6,13 @@ Pulls together the target definition, feature list, model comparison table,
 best model and its metrics from every prior stage's saved outputs into one
 markdown report meant to be lifted straight into the MSc project report.
 
-Input:  ../outputs/04_features/04_feature_engineering_report.json
-        ../outputs/04_features/04_data_dictionary.csv
-        ../outputs/05_models/05_split_summary.json
-        ../outputs/05_models/05_model_registry.json (+ 05_<key>_params.json)
-        ../outputs/06_metrics/06_evaluation_metrics.json
-        ../outputs/06_metrics/06_best_model.json
-        ../outputs/06_metrics/06_baseline_metrics.json, 06_skill_vs_baselines.csv
+Input:  ../outputs/03_features/03_feature_engineering_report.json
+        ../outputs/03_features/03_data_dictionary.csv
+        ../outputs/04_models/04_split_summary.json
+        ../outputs/04_models/04_model_registry.json (+ 04_<key>_params.json)
+        ../outputs/05_metrics/05_evaluation_metrics.json
+        ../outputs/05_metrics/05_best_model.json
+        ../outputs/05_metrics/05_baseline_metrics.json, 05_skill_vs_baselines.csv
 Output: ../outputs/07_report/07_final_report.md
 """
 
@@ -34,9 +34,9 @@ def fmt_pct(x):
 
 def main():
     p = argparse.ArgumentParser(description="Generate the final markdown report (stage 07).")
-    p.add_argument("--features-dir", type=str, default="../outputs/04_features")
-    p.add_argument("--models-dir", type=str, default="../outputs/05_models")
-    p.add_argument("--metrics-dir", type=str, default="../outputs/06_metrics")
+    p.add_argument("--features-dir", type=str, default="../outputs/03_features")
+    p.add_argument("--models-dir", type=str, default="../outputs/04_models")
+    p.add_argument("--metrics-dir", type=str, default="../outputs/05_metrics")
     p.add_argument("--outdir", type=str, default="../outputs/07_report")
     args = p.parse_args()
 
@@ -46,23 +46,23 @@ def main():
     outdir = Path(args.outdir)
     outdir.mkdir(parents=True, exist_ok=True)
 
-    feat_report = load_json(features_dir / "04_feature_engineering_report.json")
-    data_dict = pd.read_csv(features_dir / "04_data_dictionary.csv")
-    split_summary = load_json(models_dir / "05_split_summary.json")
-    eval_metrics = load_json(metrics_dir / "06_evaluation_metrics.json")
-    best_model_report = load_json(metrics_dir / "06_best_model.json")
+    feat_report = load_json(features_dir / "03_feature_engineering_report.json")
+    data_dict = pd.read_csv(features_dir / "03_data_dictionary.csv")
+    split_summary = load_json(models_dir / "04_split_summary.json")
+    eval_metrics = load_json(metrics_dir / "05_evaluation_metrics.json")
+    best_model_report = load_json(metrics_dir / "05_best_model.json")
     comp_df = pd.DataFrame(best_model_report["comparison_table"]).sort_values("roc_auc", ascending=False)
 
-    horizon_metrics_path = metrics_dir / "06_metrics_by_horizon.csv"
+    horizon_metrics_path = metrics_dir / "05_metrics_by_horizon.csv"
     horizon_df = pd.read_csv(horizon_metrics_path) if horizon_metrics_path.exists() else None
-    baseline_path = metrics_dir / "06_baseline_metrics.json"
+    baseline_path = metrics_dir / "05_baseline_metrics.json"
     baseline_report = load_json(baseline_path) if baseline_path.exists() else None
-    skill_path = metrics_dir / "06_skill_vs_baselines.csv"
+    skill_path = metrics_dir / "05_skill_vs_baselines.csv"
     skill_df = pd.read_csv(skill_path) if skill_path.exists() else None
 
-    # hyperparameters / training details per registered model (stage 05)
+    # hyperparameters / training details per registered model (stage 04)
     best_params = {}
-    reg_path = models_dir / "05_model_registry.json"
+    reg_path = models_dir / "04_model_registry.json"
     registry = load_json(reg_path) if reg_path.exists() else {}
     for key, entry in registry.items():
         info = {"horizon_kind": entry["kind"], "family": entry["family"],
@@ -146,14 +146,14 @@ def main():
         "A finer grid (0.1-0.5 deg) with a shorter horizon over a single well-studied region "
         "(e.g. California, Japan) would likely forecast better and be more directly comparable to "
         "published regional models; the global/1-degree/7-day choice here maximizes usable positive "
-        "examples given the ~21-month catalog window available. See scripts/04_feature_engineering.py "
+        "examples given the ~21-month catalog window available. See scripts/03_build_features.py "
         "docstring for the full reasoning.\n"
     )
 
     # --- 2. Feature list -------------------------------------------------------
     lines.append("## 2. Features\n")
     lines.append(f"{len(data_dict)} columns total (including `day`, `cell_lat`, `cell_lon`, and `target`). "
-                  "Full data dictionary: `outputs/04_features/04_data_dictionary.csv`.\n")
+                  "Full data dictionary: `outputs/03_features/03_data_dictionary.csv`.\n")
     lines.append("| Column | Type | % Missing | Description |")
     lines.append("|---|---|---|---|")
     for _, row in data_dict.iterrows():
@@ -186,7 +186,7 @@ def main():
     lines.append(comp_df.to_markdown(index=False))
     lines.append("")
     lines.append(f"Cross-validation inside the train split: {split_summary.get('cv', 'time-ordered folds')} "
-                  f"(see `scripts/05_train_models.py`).\n")
+                  f"(see `scripts/04_train_models.py`).\n")
 
     for name, params in best_params.items():
         lines.append(f"**{name} — best hyperparameters:**")
@@ -206,7 +206,7 @@ def main():
         )
         lines.append(horizon_df.round(4).to_markdown(index=False))
         lines.append("")
-        lines.append("Plot: `outputs/06_metrics/06_risk_by_horizon.png`.\n")
+        lines.append("Plot: `outputs/05_metrics/05_risk_by_horizon.png`.\n")
 
     # --- 4c. Baselines and skill ------------------------------------------------
     if baseline_report is not None:
@@ -257,13 +257,13 @@ def main():
         lines.append(f"| Log-loss | {bm['log_loss']:.4f} |")
     lines.append(f"| Confusion matrix @ 0.5 [[TN,FP],[FN,TP]] | {bm['confusion_matrix_at_0.5']} |")
     lines.append("")
-    lines.append("Plots: `outputs/06_metrics/06_roc_curves.png`, `06_pr_curves.png`, "
-                  "`06_confusion_matrices.png`, `06_calibration_curves.png`, "
-                  "`06_feature_importance_<model>.png`.\n")
+    lines.append("Plots: `outputs/05_metrics/05_roc_curves.png`, `05_pr_curves.png`, "
+                  "`05_confusion_matrices.png`, `05_calibration_curves.png`, "
+                  "`05_feature_importance_<model>.png`.\n")
 
     lines.append("## 6. Forecast Dashboard (Web App)\n")
     lines.append(
-        "`08_webapp/` implements the proposal's last two pipeline steps - "
+        "`webapp/` implements the proposal's last two pipeline steps - "
         "**forecast output -> early warning alert** - as a local interactive "
         "dashboard: a live risk map with a \"days ahead\" slider (1-7) that now "
         "shows a genuinely different, model-predicted probability at each "
@@ -271,21 +271,21 @@ def main():
         "change in Section 1; an earlier version showed one repeated number at "
         "every slider position), plus a per-cell Gutenberg-Richter magnitude "
         "readout (most-likely / severe-scenario, not a single deterministic "
-        "value). It reuses `scripts/04_feature_engineering.py`'s own functions "
+        "value). It reuses `scripts/03_build_features.py`'s own functions "
         "to compute each active cell's current feature row (the one row the "
         "training matrix above deliberately omits, since its label isn't "
         "knowable yet), so it can never compute a feature differently than "
-        "the models were trained on. Run with `py -3.14 app.py` from `08_webapp/` -> "
+        "the models were trained on. Run with `py -3.14 app.py` from `webapp/` -> "
         "http://127.0.0.1:5000 (the map needs a Google Maps API key in "
-        "`08_webapp/.google_maps_key`). "
-        "See `08_webapp/README.md` for the full feature list.\n"
+        "`webapp/.google_maps_key`). "
+        "See `webapp/README.md` for the full feature list.\n"
     )
 
     lines.append("## 7. Reproducing This Report\n")
-    lines.append("```\ncd scripts\npy -3.14 01_fetch_and_update_data.py\npy -3.14 03_preprocess.py\n"
-                  "py -3.14 04_feature_engineering.py\npy -3.14 05_train_models.py\n"
-                  "py -3.14 06_evaluate_models.py\npy -3.14 07_generate_report.py\npy -3.14 09_backtest.py\n"
-                  "cd ../08_webapp && py -3.14 app.py  # forecast dashboard\n```\n")
+    lines.append("```\ncd scripts\npy -3.14 01_fetch_data.py\npy -3.14 02_preprocess.py\n"
+                  "py -3.14 03_build_features.py\npy -3.14 04_train_models.py\n"
+                  "py -3.14 05_evaluate_models.py\npy -3.14 06_backtest.py\npy -3.14 07_generate_report.py\n"
+                  "cd ../webapp && py -3.14 app.py  # forecast dashboard\n```\n")
     lines.append("See the top-level `README.md` for the full pipeline description.\n")
 
     report_text = "\n".join(lines)

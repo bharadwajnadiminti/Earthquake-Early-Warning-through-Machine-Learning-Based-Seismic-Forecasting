@@ -3,16 +3,16 @@
 model_registry.py
 
 One place that knows how to load and run every trained model, so stages
-06 and 09 and 08_webapp/inference.py cannot drift apart (imported; not a
+05 and 06 and webapp/inference.py cannot drift apart (imported; not a
 pipeline stage).
 
-Stage 05 writes outputs/05_models/05_model_registry.json, one entry per
+Stage 04 writes outputs/04_models/04_model_registry.json, one entry per
 model trained on the current data:
 
   {"xgboost": {"display_name": "XGBoost", "family": "boosted_trees",
                "kind": "cumulative" | "cumulative_mono" | "hazard" | "multihorizon_nn",
-               "file": "05_model_xgboost.pkl", "prep_file": null,
-               "calibrator": "05_calibrator_xgboost.json",
+               "file": "04_model_xgboost.pkl", "prep_file": null,
+               "calibrator": "04_calibrator_xgboost.json",
                "val_log_loss": <calibrated log-loss on the validation hold-out>,
                ...}, ...}
 
@@ -30,8 +30,8 @@ import numpy as np
 import calibration
 import common
 
-REGISTRY_FILE = "05_model_registry.json"
-SEQUENCES_PATH = "../outputs/04_features/04_daily_sequences.npz"
+REGISTRY_FILE = "04_model_registry.json"
+SEQUENCES_PATH = "../outputs/03_features/03_daily_sequences.npz"
 
 
 def read_registry(models_dir):
@@ -64,8 +64,8 @@ def load_all(models_dir):
 
 def predict_cumulative(entry, model, wide, prep, seq_store=None):
     """(n_rows, 7) uncalibrated P(event by day h). prep = (base_cols,
-    nan_cols, imputer, feature_order) from 05_feature_columns.json /
-    05_imputer.pkl (ignored by neural models, which carry their own)."""
+    nan_cols, imputer, feature_order) from 04_feature_columns.json /
+    04_imputer.pkl (ignored by neural models, which carry their own)."""
     if entry["kind"] == "multihorizon_nn":
         return model.predict_cumulative(wide, seq_store)
     kind = "hazard" if entry["kind"] == "hazard" else "cumulative"

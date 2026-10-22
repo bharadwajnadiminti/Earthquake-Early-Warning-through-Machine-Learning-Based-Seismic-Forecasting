@@ -3,10 +3,10 @@
 calibration.py
 
 Post-hoc probability calibration, fit on the VALIDATION split (never on
-test). Imported by stages 05, 06, 09 and 08_webapp/inference.py.
+test). Imported by stages 04, 05, 06 and webapp/inference.py.
 
 Why: a classifier's raw score is only a ranking unless it is calibrated.
-Stage 05 used to train with class re-weighting (XGBoost scale_pos_weight
+Stage 04 used to train with class re-weighting (XGBoost scale_pos_weight
 ~27, AdaBoost class_weight='balanced'), which inflates every score - the
 test set's mean predicted probability was ~0.25 against a real event rate
 of ~0.04, and Brier scores were 3-4x worse than predicting the base rate.

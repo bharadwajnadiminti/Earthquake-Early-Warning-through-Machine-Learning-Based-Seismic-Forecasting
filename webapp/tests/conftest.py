@@ -1,9 +1,9 @@
 """
-Shared fixtures for the stage 08 webapp test suite.
+Shared fixtures for the dashboard (webapp/) test suite.
 
-08_webapp/ isn't an installable package (app.py / inference.py are flat
+webapp/ isn't an installable package (app.py / inference.py are flat
 modules, matching the rest of this project's scripts/ style), so tests
-import them the same way app.py itself does: with 08_webapp/ on sys.path.
+import them the same way app.py itself does: with webapp/ on sys.path.
 """
 
 import sys
@@ -24,7 +24,7 @@ def _warm_inference_cache():
     """inference.get_forecast() is expensive the first time it runs (~15s:
     rereads the full cleaned catalog and recomputes rolling-window features
     for every one of the 372 active cells) because it deliberately reuses
-    the real scripts/04_feature_engineering.py code path rather than a
+    the real scripts/03_build_features.py code path rather than a
     cheaper stand-in - see inference.py's module docstring for why that
     matters. Running it once per test would make the suite take minutes;
     warming it once per session here means every other test just reads the
@@ -57,9 +57,9 @@ def synthetic_catalog(tmp_path, monkeypatch):
     rows.append({"time": start.isoformat(), "latitude": -5.5, "longitude": -5.5, "depth": 10.0, "mag": 2.0})
 
     df = pd.DataFrame(rows)
-    processed_dir = tmp_path / "03_processed"
+    processed_dir = tmp_path / "02_processed"
     processed_dir.mkdir()
-    df.to_csv(processed_dir / "03_cleaned_catalog.csv", index=False)
+    df.to_csv(processed_dir / "02_cleaned_catalog.csv", index=False)
 
     monkeypatch.setattr(inference, "PROCESSED_DIR", processed_dir)
     return processed_dir

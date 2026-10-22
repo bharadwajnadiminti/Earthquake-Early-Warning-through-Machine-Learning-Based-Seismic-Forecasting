@@ -1,11 +1,11 @@
-# 08_webapp: forecast dashboard
+# webapp: forecast dashboard
 
 Flask page showing today's forecast on a Google Map: a slider picks the
 horizon (1-7 days ahead) and cells with elevated probability are drawn on
 the map. Probabilities are the calibrated output of the best model in
-`outputs/05_models/05_model_registry.json` (lowest validation log-loss).
+`outputs/04_models/04_model_registry.json` (lowest validation log-loss).
 
-`inference.py` computes today's features with `scripts/04_feature_engineering.py`'s
+`inference.py` computes today's features with `scripts/03_build_features.py`'s
 own functions and predicts with `scripts/model_registry.py`, the same code
 the evaluation stage scores, so the dashboard cannot drift from what was
 trained and tested.

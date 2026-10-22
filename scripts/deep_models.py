@@ -2,14 +2,14 @@
 """
 deep_models.py
 
-Deep-learning forecasters (Keras 3 on TensorFlow), trained by stage 05
-alongside the boosted trees and scored by stage 06 on the same test rows
+Deep-learning forecasters (Keras 3 on TensorFlow), trained by stage 04
+alongside the boosted trees and scored by stage 05 on the same test rows
 (imported; not a pipeline stage).
 
 Every network predicts all seven horizons at once from one (cell, origin
 day) row and shares two parts:
 
-  tabular branch   the same stage-04 features the tree models use
+  tabular branch   the same stage-03 features the tree models use
                    (signed-log1p, standardised with TRAIN-split statistics,
                    missing values -> train median + the same missing-
                    indicator columns) -> Dense(128) -> Dense(128)
@@ -20,7 +20,7 @@ day) row and shares two parts:
                    binary cross-entropy on all seven cumulative labels jointly
 
 and differ only in what reads the cell's last SEQ_DAYS days of raw daily
-activity (stage 04's 04_daily_sequences.npz: log event count, max
+activity (stage 03's 03_daily_sequences.npz: log event count, max
 magnitude, target-magnitude count, log energy, neighbour-cell log count):
 
   "mlp"     no sequence branch (tabular features only - the control)
@@ -106,7 +106,7 @@ def build_network(arch, n_tab, n_seq_channels=len(SEQ_CHANNELS), hidden=128, rnn
 
 
 class SequenceStore:
-    """Stage 04's daily per-cell activity array (cells x days x channels) and
+    """Stage 03's daily per-cell activity array (cells x days x channels) and
     the lookup from (cell, origin day) -> its last SEQ_DAYS days (days before
     the catalog start are zero)."""
 

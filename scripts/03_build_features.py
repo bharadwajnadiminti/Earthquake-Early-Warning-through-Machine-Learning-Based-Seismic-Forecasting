@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-04_feature_engineering.py
+03_build_features.py
 
 Builds the spatio-temporal binary-classification feature matrix used by
-stages 05-07, from the cleaned catalog produced by stage 03.
+stages 04-07, from the cleaned catalog produced by stage 02.
 
 --------------------------------------------------------------------------
 TARGET DEFINITION (read this before touching the modeling stages)
@@ -59,7 +59,7 @@ earthquake forecasting research:
     has no way to say anything different about "risk by tomorrow" vs.
     "risk by day 7" - there's only one number, so a "7-day-ahead slider"
     built on top of it can only ever replay the SAME probability at every
-    position (the dashboard was doing this - see 08_webapp/inference.py's
+    position (the dashboard was doing this - see webapp/inference.py's
     history before this change).
 
     This script now labels EVERY horizon_day in 1..FORECAST_HORIZON_DAYS
@@ -72,7 +72,7 @@ earthquake forecasting research:
     rolling-window features. (Storage: the matrix keeps one row per
     (cell, origin day) with seven label columns target_h1..target_h7 and is
     expanded per horizon_day when it is used - see scripts/common.py.) A single model trained this way can (and, per
-    stage 06's per-horizon breakdown, does) learn that near-term risk right
+    stage 05's per-horizon breakdown, does) learn that near-term risk right
     after a burst of activity is elevated relative to the far end of the
     window - the real, physically-motivated signal is short-term aftershock
     decay (Omori's law): a sequence that just started is likelier to produce
@@ -127,7 +127,7 @@ earthquake forecasting research:
 --------------------------------------------------------------------------
 FEATURES
 --------------------------------------------------------------------------
-See outputs/04_features/04_data_dictionary.csv (written by this script) for
+See outputs/03_features/03_data_dictionary.csv (written by this script) for
 the full, authoritative column-by-column description. Categories:
   - Time-based:      rolling event counts (7/30/90/365d), days since last
                       event in cell, cyclical day-of-year encoding.
@@ -204,14 +204,14 @@ estimate: for magnitudes m >= MAG_THRESHOLD,
 (given a probability, what magnitude has exactly that much chance of being
 exceeded) so a consumer can report e.g. "most likely ~M4.8, could reach
 M6.1 in a 1-in-10 scenario" instead of a single point value. Used by
-08_webapp/inference.py for the dashboard's per-cell magnitude readout.
+webapp/inference.py for the dashboard's per-cell magnitude readout.
 
-Input:  ../outputs/03_processed/03_cleaned_catalog.csv
-Output: ../outputs/04_features/04_feature_matrix.parquet   (wide: one row per (cell, origin day))
-        ../outputs/04_features/04_daily_sequences.npz      (raw daily activity per cell, for the GRU model)
-        ../outputs/04_features/04_active_cells.csv          (modelled cells + their Mc; read by the web app)
-        ../outputs/04_features/04_data_dictionary.csv
-        ../outputs/04_features/04_feature_engineering_report.json
+Input:  ../outputs/02_processed/02_cleaned_catalog.csv
+Output: ../outputs/03_features/03_feature_matrix.parquet   (wide: one row per (cell, origin day))
+        ../outputs/03_features/03_daily_sequences.npz      (raw daily activity per cell, for the GRU model)
+        ../outputs/03_features/03_active_cells.csv          (modelled cells + their Mc; read by the web app)
+        ../outputs/03_features/03_data_dictionary.csv
+        ../outputs/03_features/03_feature_engineering_report.json
 """
 
 import argparse
@@ -578,13 +578,13 @@ def compute_cell_features(g, all_days, mc_cell, mag_threshold, history_start=Non
 
 
 def main():
-    p = argparse.ArgumentParser(description="Feature engineering + spatio-temporal target labeling (stage 04).")
-    p.add_argument("--input", type=str, default="../outputs/03_processed/03_cleaned_catalog.csv")
+    p = argparse.ArgumentParser(description="Feature engineering + spatio-temporal target labeling (stage 03).")
+    p.add_argument("--input", type=str, default="../outputs/02_processed/02_cleaned_catalog.csv")
     p.add_argument("--output", type=str, default=common.FEATURE_MATRIX_PATH)
-    p.add_argument("--dictionary", type=str, default="../outputs/04_features/04_data_dictionary.csv")
-    p.add_argument("--report", type=str, default="../outputs/04_features/04_feature_engineering_report.json")
-    p.add_argument("--active-cells", type=str, default="../outputs/04_features/04_active_cells.csv")
-    p.add_argument("--sequences", type=str, default="../outputs/04_features/04_daily_sequences.npz")
+    p.add_argument("--dictionary", type=str, default="../outputs/03_features/03_data_dictionary.csv")
+    p.add_argument("--report", type=str, default="../outputs/03_features/03_feature_engineering_report.json")
+    p.add_argument("--active-cells", type=str, default="../outputs/03_features/03_active_cells.csv")
+    p.add_argument("--sequences", type=str, default="../outputs/03_features/03_daily_sequences.npz")
     p.add_argument("--origin-stride", type=int, default=ORIGIN_STRIDE_DAYS,
                    help="Emit an origin row every N days (default 1 = daily).")
     p.add_argument("--mag-threshold", type=float, default=4.5,
@@ -756,7 +756,7 @@ def main():
     for h in common.HORIZONS:
         descriptions[f"target_h{h}"] = (
             f"1 if >=1 event with magnitude >= {args.mag_threshold} occurs in this cell during (day t, day t+{h}]; "
-            f"else 0. Stages 05/06 expand these into (features, horizon_day={h}) -> label examples.")
+            f"else 0. Stages 04/05 expand these into (features, horizon_day={h}) -> label examples.")
     for w in COUNT_WINDOWS:
         descriptions[f"rolling_count_{w}d"] = f"Count of events in this cell in the trailing {w}-day window ending on day t (inclusive) - seismicity rate."
         descriptions[f"rolling_mean_mag_{w}d"] = f"Mean magnitude of events in this cell in the trailing {w}-day window. NaN if no events in the window."
