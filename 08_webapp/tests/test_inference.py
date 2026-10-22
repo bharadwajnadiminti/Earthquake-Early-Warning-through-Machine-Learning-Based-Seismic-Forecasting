@@ -54,7 +54,7 @@ def test_model_artifacts_loaded_at_import_match_the_model_registry():
     # _load_model_artifacts() already ran once at import time against the
     # real outputs/05_models/ - every model in stage 05's registry (models
     # trained on the current data) is loaded, and nothing else (stage 05
-    # moves models trained on other data to superseded/).
+    # deletes models trained on other data).
     registry = json.loads((inference.MODELS_DIR / "05_model_registry.json").read_text())
     assert set(inference._MODELS.keys()) == set(registry)
     assert len(inference._BASE_COLS) > 0

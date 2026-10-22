@@ -39,9 +39,9 @@ MODELS
 CLASS IMBALANCE AND CALIBRATION
 --------------------------------------------------------------------------
 Class weighting is a searched option for XGBoost/LightGBM (scale_pos_weight
-= negatives/positives, or none - step 2 found weighting better for the
-old XGBoost, outputs/experiments/step2_unweighted_xgboost/, so it is now
-decided by the search rather than assumed); AdaBoost keeps
+= negatives/positives, or none - an earlier experiment found weighting
+better for XGBoost, validation log-loss 0.1068 vs 0.1094 (commit c793df3),
+so it is now decided by the search rather than assumed); AdaBoost keeps
 class_weight='balanced' from its earlier grid search. Every
 model then gets a calibration map fit on the validation split
 (scripts/calibration.py); models that are monotone in horizon_day by
@@ -55,8 +55,8 @@ SPLIT / LEAKAGE CONTROL
 --------------------------------------------------------------------------
 Fixed-date chronological split (common.split_masks) with 7-day purges;
 imputer fit on the train split only; feature leakage checked in stage 04
-(every feature is causal). Models trained on different data are moved to
-outputs/05_models/superseded/ so nothing stale is ever presented.
+(every feature is causal). Artifacts of models not trained on the current
+data are deleted, so nothing stale is ever presented.
 
 Input:  ../outputs/04_features/04_feature_matrix.parquet, 04_daily_sequences.npz
 Output: ../outputs/05_models/05_model_registry.json
@@ -68,7 +68,6 @@ Output: ../outputs/05_models/05_model_registry.json
 
 import argparse
 import json
-import shutil
 import time
 import warnings
 from pathlib import Path
@@ -241,7 +240,7 @@ def main():
             print(f"  fitted in {timings[key]:.0f}s")
             raw_val = common.predict_cumulative(model, "cumulative", val, *prep)
             info = {"params": params, "sample_frac": ADABOOST_SAMPLE_FRAC, "fit_examples": int(len(ys)),
-                    "params_source": "earlier full GridSearchCV (outputs/05_models/superseded/)"}
+                    "params_source": "earlier full GridSearchCV over the proposal's grid (commit f238509)"}
             register(key, {"family": "adaboost", "kind": "cumulative", "file": f"05_model_{key}.pkl",
                            "prep_file": None, "params_file": f"05_{key}_params.json"}, raw_val,
                      [lambda p, m=model: joblib.dump(m, p), lambda p, i=info: _write_json(p, i)],
@@ -278,11 +277,10 @@ def main():
              and not any(f.name in (f"{pre}.pkl", f"{pre}.keras", f"{pre}_prep.json") for pre in keep_prefixes)]
     stale += [f for f in outdir.glob("05_calibrator_*.json") if f.stem[len("05_calibrator_"):] not in registry]
     stale += [outdir / n for n in ("05_xgboost_best_params.json", "05_xgboost_cv_results.csv") if (outdir / n).exists()]
+    for f in stale:
+        f.unlink()
     if stale:
-        (outdir / "superseded").mkdir(exist_ok=True)
-        for f in stale:
-            shutil.move(str(f), str(outdir / "superseded" / f.name))
-        print(f"\nMoved {len(stale)} artifacts of models not trained on the current data to superseded/: "
+        print(f"\nDeleted {len(stale)} artifacts of models not trained on the current data: "
               f"{sorted(f.name for f in stale)}")
     best = model_registry.best_key(registry)
     artifacts.append((reg_path, lambda p: _write_json(p, registry)))

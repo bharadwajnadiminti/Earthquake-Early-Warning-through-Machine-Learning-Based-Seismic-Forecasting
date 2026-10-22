@@ -5,8 +5,8 @@
 Cleans the raw USGS earthquake catalog and writes a chronologically sorted,
 UTC-normalized, deduplicated dataset ready for feature engineering (stage 04).
 
-Every cleaning decision below is driven by the ydata-profiling report from
-stage 02 (outputs/02_profiling/usgs_earthquake_profile.json), not guessed —
+Every cleaning decision below is driven by an exploratory profiling pass
+over the raw catalog (ydata-profiling, run once during EDA), not guessed —
 each step cites the specific finding it responds to:
 
   1. Deduplicate by event `id`, keep the row with the latest `updated`
@@ -196,7 +196,7 @@ def main():
             "columns": ["nst", "gap", "dmin", "horizontalError", "magError", "magNst", "depthError"],
             "reason": (
                 "Per-event network/instrumentation quality metadata, ~8.8-14.0% "
-                "missing (per stage-02 profiling alerts) and inconsistent across "
+                "missing (per the EDA profiling alerts) and inconsistent across "
                 "the 15 contributing networks in `net`; not predictive of FUTURE "
                 "events, so left as-is (real missingness preserved) and not read "
                 "by stage 04 feature engineering."

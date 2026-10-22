@@ -275,17 +275,17 @@ def main():
         "to compute each active cell's current feature row (the one row the "
         "training matrix above deliberately omits, since its label isn't "
         "knowable yet), so it can never compute a feature differently than "
-        "the models were trained on. Run with `python 08_webapp/app.py` -> "
-        "http://127.0.0.1:5000 (no external API key required). "
+        "the models were trained on. Run with `py -3.14 app.py` from `08_webapp/` -> "
+        "http://127.0.0.1:5000 (the map needs a Google Maps API key in "
+        "`08_webapp/.google_maps_key`). "
         "See `08_webapp/README.md` for the full feature list.\n"
     )
 
     lines.append("## 7. Reproducing This Report\n")
-    lines.append("```\ncd scripts\npython 01_fetch_and_update_data.py\n"
-                  "python 02_generate_profile_report.py\npython 03_preprocess.py\n"
-                  "python 04_feature_engineering.py\npython 05_train_models.py\n"
-                  "python 06_evaluate_models.py\npython 07_generate_report.py\n"
-                  "cd ../08_webapp && python app.py  # optional: forecast dashboard\n```\n")
+    lines.append("```\ncd scripts\npy -3.14 01_fetch_and_update_data.py\npy -3.14 03_preprocess.py\n"
+                  "py -3.14 04_feature_engineering.py\npy -3.14 05_train_models.py\n"
+                  "py -3.14 06_evaluate_models.py\npy -3.14 07_generate_report.py\npy -3.14 09_backtest.py\n"
+                  "cd ../08_webapp && py -3.14 app.py  # forecast dashboard\n```\n")
     lines.append("See the top-level `README.md` for the full pipeline description.\n")
 
     report_text = "\n".join(lines)

@@ -223,7 +223,7 @@ Cross-validation inside the train split: model search: fit on the first 75% of t
   },
   "sample_frac": 0.25,
   "fit_examples": 215644,
-  "params_source": "earlier full GridSearchCV (outputs/05_models/superseded/)"
+  "params_source": "earlier full GridSearchCV over the proposal's grid (commit f238509)"
 }
 ```
 
@@ -241,7 +241,7 @@ Cross-validation inside the train split: model search: fit on the first 75% of t
   },
   "sample_frac": 0.25,
   "fit_examples": 215644,
-  "params_source": "earlier full GridSearchCV (outputs/05_models/superseded/)"
+  "params_source": "earlier full GridSearchCV over the proposal's grid (commit f238509)"
 }
 ```
 
@@ -414,20 +414,20 @@ Plots: `outputs/06_metrics/06_roc_curves.png`, `06_pr_curves.png`, `06_confusion
 
 ## 6. Forecast Dashboard (Web App)
 
-`08_webapp/` implements the proposal's last two pipeline steps - **forecast output -> early warning alert** - as a local interactive dashboard: a live risk map with a "days ahead" slider (1-7) that now shows a genuinely different, model-predicted probability at each position (see Section 4b - this required the multi-horizon target change in Section 1; an earlier version showed one repeated number at every slider position), plus a per-cell Gutenberg-Richter magnitude readout (most-likely / severe-scenario, not a single deterministic value). It reuses `scripts/04_feature_engineering.py`'s own functions to compute each active cell's current feature row (the one row the training matrix above deliberately omits, since its label isn't knowable yet), so it can never compute a feature differently than the models were trained on. Run with `python 08_webapp/app.py` -> http://127.0.0.1:5000 (no external API key required). See `08_webapp/README.md` for the full feature list.
+`08_webapp/` implements the proposal's last two pipeline steps - **forecast output -> early warning alert** - as a local interactive dashboard: a live risk map with a "days ahead" slider (1-7) that now shows a genuinely different, model-predicted probability at each position (see Section 4b - this required the multi-horizon target change in Section 1; an earlier version showed one repeated number at every slider position), plus a per-cell Gutenberg-Richter magnitude readout (most-likely / severe-scenario, not a single deterministic value). It reuses `scripts/04_feature_engineering.py`'s own functions to compute each active cell's current feature row (the one row the training matrix above deliberately omits, since its label isn't knowable yet), so it can never compute a feature differently than the models were trained on. Run with `py -3.14 app.py` from `08_webapp/` -> http://127.0.0.1:5000 (the map needs a Google Maps API key in `08_webapp/.google_maps_key`). See `08_webapp/README.md` for the full feature list.
 
 ## 7. Reproducing This Report
 
 ```
 cd scripts
-python 01_fetch_and_update_data.py
-python 02_generate_profile_report.py
-python 03_preprocess.py
-python 04_feature_engineering.py
-python 05_train_models.py
-python 06_evaluate_models.py
-python 07_generate_report.py
-cd ../08_webapp && python app.py  # optional: forecast dashboard
+py -3.14 01_fetch_and_update_data.py
+py -3.14 03_preprocess.py
+py -3.14 04_feature_engineering.py
+py -3.14 05_train_models.py
+py -3.14 06_evaluate_models.py
+py -3.14 07_generate_report.py
+py -3.14 09_backtest.py
+cd ../08_webapp && py -3.14 app.py  # forecast dashboard
 ```
 
 See the top-level `README.md` for the full pipeline description.

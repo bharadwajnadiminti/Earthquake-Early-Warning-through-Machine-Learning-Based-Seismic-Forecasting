@@ -7,5 +7,5 @@
   },
   "sample_frac": 0.25,
   "fit_examples": 215644,
-  "params_source": "earlier full GridSearchCV (outputs/05_models/superseded/)"
+  "params_source": "earlier full GridSearchCV over the proposal's grid (commit f238509)"
 }

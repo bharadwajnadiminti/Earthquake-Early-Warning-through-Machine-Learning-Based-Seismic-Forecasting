@@ -1,4 +1,0 @@
-# Stage 08 (forecast dashboard) additional dependency, on top of the root
-# project's requirements.txt (pandas, numpy, scikit-learn, xgboost - all
-# reused directly).
-flask==3.1.3
