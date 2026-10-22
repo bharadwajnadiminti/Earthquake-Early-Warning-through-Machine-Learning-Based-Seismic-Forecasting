@@ -163,7 +163,7 @@ def main():
     # --- 3. Train/val/test split ------------------------------------------------
     lines.append("## 3. Chronological Split\n")
     lines.append(
-        f"Fixed-date chronological split (`scripts/common.py`; ~70/15/15 of the days), with a "
+        f"Fixed-date chronological split (`scripts/forecast_data.py`; ~70/15/15 of the days), with a "
         f"{split_summary['purge_gap_days']}-day purge gap at each boundary (the label looks up to "
         f"{split_summary['purge_gap_days']} days into the future, so rows near a split boundary would "
         f"otherwise leak information across it). Rows are (cell, origin day); each is scored at all 7 "

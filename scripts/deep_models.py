@@ -15,7 +15,7 @@ day) row and shares two parts:
                    indicator columns) -> Dense(128) -> Dense(128)
   hazard head      Dense(7, sigmoid) = daily hazards q_1..q_7, composed into
                    P(event by day h) = 1 - prod_{d<=h} (1 - q_d)
-                   (the discrete-time hazard identity, scripts/common.py), so
+                   (the discrete-time hazard identity, scripts/forecast_data.py), so
                    the forecast can never fall as h grows; trained with
                    binary cross-entropy on all seven cumulative labels jointly
 
@@ -55,11 +55,10 @@ from keras import layers, ops  # noqa: E402
 
 logging.getLogger("tensorflow").setLevel(logging.ERROR)   # harmless tf.function retracing notices
 
-import common  # noqa: E402
+import forecast_data  # noqa: E402
 
 SEQ_DAYS = 30
 SEQ_CHANNELS = ["log_count", "max_mag", "sig_count", "log_energy", "nb_log_count"]
-ARCHITECTURES = ["mlp", "cnn", "gru", "lstm", "bilstm"]
 INITIAL_HAZARD_LOGIT = float(np.log(0.01 / 0.99))
 
 
@@ -99,7 +98,7 @@ def build_network(arch, n_tab, n_seq_channels=len(SEQ_CHANNELS), hidden=128, rnn
     # bias starts at the logit of a ~1% daily hazard (roughly the observed
     # rate) instead of sigmoid(0) = 50%: standard initialisation for a
     # rare-event output, so training starts near the right scale
-    q = layers.Dense(len(common.HORIZONS), activation="sigmoid", name="daily_hazard",
+    q = layers.Dense(len(forecast_data.HORIZONS), activation="sigmoid", name="daily_hazard",
                      bias_initializer=keras.initializers.Constant(INITIAL_HAZARD_LOGIT))(z)
     out = CumulativeFromHazard(name="p_by_day")(q)
     return keras.Model(inputs, out, name=f"eq_{arch}")
@@ -174,8 +173,8 @@ class NeuralForecaster:
                      "median": median, "mean": Xf.mean(axis=0), "std": np.maximum(Xf.std(axis=0), 1e-6),
                      "seq_scale": seq_scale}
         xtr, xva = self._inputs(train_wide, store), self._inputs(val_wide, store)
-        ytr = train_wide[common.TARGET_COLS].to_numpy(np.float32)
-        yva = val_wide[common.TARGET_COLS].to_numpy(np.float32)
+        ytr = train_wide[forecast_data.TARGET_COLS].to_numpy(np.float32)
+        yva = val_wide[forecast_data.TARGET_COLS].to_numpy(np.float32)
         self.model = build_network(self.arch, xtr[0].shape[1])
         self.model.compile(optimizer=keras.optimizers.Adam(self.lr), loss="binary_crossentropy")
         stop = keras.callbacks.EarlyStopping(monitor="val_loss", patience=self.patience, restore_best_weights=True)

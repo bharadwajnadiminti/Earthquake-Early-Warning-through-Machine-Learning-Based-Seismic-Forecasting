@@ -15,7 +15,7 @@ scores each one's next-7-day forecast against the real catalog - how the
 model would actually be used operationally: "retrain on everything I know
 today, forecast the coming week, see how it did".
 
-Cutoffs are drawn from the TEST period only (after common.VAL_END), so
+Cutoffs are drawn from the TEST period only (after forecast_data.VAL_END), so
 the hyperparameters reused below were chosen without seeing any cutoff's
 future either.
 
@@ -28,14 +28,14 @@ for TRAINING if its label was already observable at T. The label covers
 
     day + h <= T
 
-applied per horizon (scripts/common.py's wide layout keeps one row per
+applied per horizon (scripts/forecast_data.py's wide layout keeps one row per
 (cell, day) with seven labels, so a row can be usable at h=2 but not yet at
 h=7). This is asserted below, not just commented.
 
 Features are safe by construction: every stage-03 feature is a trailing
 window / expanding count / decayed sum over events at or before its own
 row's day. Static per-cell quantities (active cells, Mc) use events up to
-common.TRAIN_END, which is before every cutoff here.
+forecast_data.TRAIN_END, which is before every cutoff here.
 
 The median imputer is re-fit on each cutoff's own training slice.
 
@@ -79,14 +79,15 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from sklearn.impute import SimpleImputer
-from sklearn.metrics import average_precision_score, brier_score_loss, roc_auc_score
+from sklearn.metrics import brier_score_loss
 import calibration
-import common
+import forecast_data
+import metrics
 import model_registry
 import model_search
 
 RANDOM_SEED = 42
-FORECAST_HORIZON_DAYS = common.FORECAST_HORIZON_DAYS
+FORECAST_HORIZON_DAYS = forecast_data.FORECAST_HORIZON_DAYS
 TOP_N_CELLS = 10          # "of the N riskiest cells, how many actually had an event"
 CALIB_FRAC = 0.15         # tail of each cutoff's training days held out to fit the calibrator
 NEG_RATE = 1.0            # negative downsampling for the per-cutoff fit (1 = none, as stage 04)
@@ -97,36 +98,9 @@ def usable_rows(wide, T, h):
     return wide[wide["day"] + pd.Timedelta(days=h) <= T]
 
 
-def examples(wide, T, prep, neg_rate, rng, kind="cumulative"):
-    """Long training examples whose labels are observable at T, per horizon
-    (for kind="hazard": day-d hazard examples of rows still at risk)."""
-    Xs, ys, ws, ds = [], [], [], []
-    for h in common.HORIZONS:
-        part = usable_rows(wide, T, h)
-        if kind == "hazard" and h > 1:
-            part = part[part[f"target_h{h - 1}"] == 0]
-        y = part[f"target_h{h}"].to_numpy().astype(np.int8)
-        keep = (y == 1) | (rng.random(len(y)) < neg_rate)
-        part = part[keep]
-        assert (part["day"] + pd.Timedelta(days=h) <= T).all(), "LEAK: label window extends past the cutoff"
-        Xs.append(common.model_matrix(part, h, *prep))
-        ys.append(y[keep])
-        ws.append(np.where(y[keep] == 1, 1.0, 1.0 / neg_rate))
-        ds.append(part["day"].to_numpy())
-    return pd.concat(Xs, ignore_index=True), np.concatenate(ys), np.concatenate(ws), np.concatenate(ds)
-
-
-def safe_auc(y, p):
-    return float(roc_auc_score(y, p)) if len(np.unique(y)) > 1 else None
-
-
-def safe_ap(y, p):
-    return float(average_precision_score(y, p)) if len(np.unique(y)) > 1 else None
-
-
 def main():
     p = argparse.ArgumentParser(description="Walk-forward backtest at N random test-period cutoffs (stage 06).")
-    p.add_argument("--features", type=str, default=common.FEATURE_MATRIX_PATH)
+    p.add_argument("--features", type=str, default=forecast_data.FEATURE_MATRIX_PATH)
     p.add_argument("--models-dir", type=str, default="../outputs/04_models")
     p.add_argument("--outdir", type=str, default="../outputs/06_backtest")
     p.add_argument("--n-dates", type=int, default=10)
@@ -139,7 +113,7 @@ def main():
     rng = np.random.default_rng(args.seed)
 
     print(f"Loading {args.features} ...")
-    df = common.load_matrix(args.features)
+    df = forecast_data.load_matrix(args.features)
     print(f"Loaded {len(df):,} (cell, origin day) rows, {df['day'].min().date()} -> {df['day'].max().date()}")
 
     registry = model_registry.read_registry(args.models_dir)
@@ -151,11 +125,11 @@ def main():
     print(f"Refitting stage 04's best boosted-tree model per cutoff: {trees[key]['display_name']} "
           f"({kind}, {n_trees} trees, params {params})")
 
-    base_cols = common.base_feature_columns(df.columns)
+    base_cols = forecast_data.base_feature_columns(df.columns)
 
     # --- choose cutoffs (test period only, see docstring) ---------------------
     days = np.sort(df["day"].unique())
-    eligible = [d for d in days if d > common.VAL_END]
+    eligible = [d for d in days if d > forecast_data.VAL_END]
     if len(eligible) < args.n_dates:
         raise SystemExit(f"only {len(eligible)} eligible cutoffs, need {args.n_dates}")
     cutoffs = sorted(rng.choice(eligible, size=args.n_dates, replace=False))
@@ -185,7 +159,8 @@ def main():
         feature_order = ["horizon_day"] + base_cols + [f"{c}_missing" for c in nan_cols]
         prep = (base_cols, nan_cols, imputer, feature_order)
 
-        Xfit, yfit, wfit, _ = examples(fit_wide, fit_end, prep, NEG_RATE, rng, kind)
+        Xfit, yfit, wfit, _ = forecast_data.training_examples(fit_wide, *prep, kind=kind, neg_rate=NEG_RATE,
+                                                       seed=args.seed + i, label_cutoff=fit_end)
         fit_params = dict(params)
         if fit_params.get("scale_pos_weight", 1.0) != 1.0:   # weighted in stage 04: recompute for this slice
             fit_params["scale_pos_weight"] = float((yfit == 0).sum() / max((yfit == 1).sum(), 1))
@@ -196,24 +171,24 @@ def main():
         # calibrate the cumulative forecast on the held-out slice (rows whose
         # 7-day label is known by T), with the same allowed maps as stage 04
         cal_rows = usable_rows(cal_wide, T, FORECAST_HORIZON_DAYS)
-        cal_raw = common.predict_cumulative(model, "hazard" if kind == "hazard" else "cumulative", cal_rows, *prep)
-        ycal = cal_rows[common.TARGET_COLS].to_numpy()
+        cal_raw = forecast_data.predict_classifier_cumulative(model, "hazard" if kind == "hazard" else "cumulative", cal_rows, *prep)
+        ycal = cal_rows[forecast_data.TARGET_COLS].to_numpy()
         cal = calibration.fit_calibrator(
-            cal_raw.ravel(), ycal.ravel(), np.broadcast_to(np.asarray(common.HORIZONS), ycal.shape).ravel(),
+            cal_raw.ravel(), ycal.ravel(), np.broadcast_to(np.asarray(forecast_data.HORIZONS), ycal.shape).ravel(),
             np.broadcast_to(cal_rows["day"].to_numpy()[:, None], ycal.shape).ravel(),
             methods=calibration.METHODS if kind == "cumulative" else calibration.MONOTONE_SAFE)
         del Xfit
 
-        raw = common.predict_cumulative(model, "hazard" if kind == "hazard" else "cumulative", fc_df, *prep)
-        proba = calibration.apply(cal, common.flatten_wide(raw), np.repeat(common.HORIZONS, len(fc_df)))
-        out = common.long_frame(fc_df)
+        raw = forecast_data.predict_classifier_cumulative(model, "hazard" if kind == "hazard" else "cumulative", fc_df, *prep)
+        proba = calibration.apply(cal, forecast_data.flatten_wide(raw), np.repeat(forecast_data.HORIZONS, len(fc_df)))
+        out = forecast_data.long_frame(fc_df)
         out["proba"] = proba
         out = out.rename(columns={"target": "actual"})
 
         print(f"\n[{i}/{len(cutoffs)}] cutoff {T.date()}  fit examples={len(yfit):,} (pos {int(yfit.sum()):,})  "
               f"calib rows={len(cal_rows):,} ({cal['method']})  forecast cells={len(fc_df):,}")
 
-        for h in common.HORIZONS:
+        for h in forecast_data.HORIZONS:
             s = out[out["horizon_day"] == h]
             y, pr = s["actual"].to_numpy(), s["proba"].to_numpy()
             top = s.nlargest(TOP_N_CELLS, "proba")
@@ -222,7 +197,8 @@ def main():
                 "cutoff": T.date().isoformat(), "horizon_day": h, "n_cells": len(s),
                 "actual_events": int(y.sum()), "actual_rate": float(y.mean()),
                 "mean_predicted": float(pr.mean()),
-                "roc_auc": safe_auc(y, pr), "pr_auc": safe_ap(y, pr),
+                "roc_auc": metrics.probabilistic_metrics(y, pr)["roc_auc"],
+                "pr_auc": metrics.probabilistic_metrics(y, pr)["pr_auc"],
                 "brier": float(brier_score_loss(y, pr)),
                 f"hits_in_top{TOP_N_CELLS}": hits,
                 f"precision_at_top{TOP_N_CELLS}": hits / TOP_N_CELLS,
@@ -241,7 +217,8 @@ def main():
             "forecast_rows": int(len(out)),
             "actual_events": int(y_all.sum()), "actual_rate": float(y_all.mean()),
             "mean_predicted": float(p_all.mean()),
-            "roc_auc": safe_auc(y_all, p_all), "pr_auc": safe_ap(y_all, p_all),
+            "roc_auc": metrics.probabilistic_metrics(y_all, p_all)["roc_auc"],
+            "pr_auc": metrics.probabilistic_metrics(y_all, p_all)["pr_auc"],
             "brier": float(brier_score_loss(y_all, p_all)),
         }
         per_date.append(row)
@@ -274,7 +251,7 @@ def main():
     summary = {
         "n_cutoffs": len(cutoffs), "seed": args.seed,
         "cutoffs": [pd.Timestamp(c).date().isoformat() for c in cutoffs],
-        "cutoff_window": "test period only (after common.VAL_END)",
+        "cutoff_window": "test period only (after forecast_data.VAL_END)",
         "horizon_days": FORECAST_HORIZON_DAYS,
         "model": f"{trees[key]['display_name']} ({kind}), stage 04 hyperparameters held fixed, refit per cutoff",
         "calibration": f"per cutoff, fit on the last {CALIB_FRAC:.0%} of training days (purged)",

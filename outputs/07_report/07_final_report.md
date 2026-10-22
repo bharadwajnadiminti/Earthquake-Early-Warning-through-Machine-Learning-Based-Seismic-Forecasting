@@ -81,7 +81,7 @@ Pipeline: seismic data collection -> preprocessing -> feature extraction -> ML m
 
 ## 3. Chronological Split
 
-Fixed-date chronological split (`scripts/common.py`; ~70/15/15 of the days), with a 7-day purge gap at each boundary (the label looks up to 7 days into the future, so rows near a split boundary would otherwise leak information across it). Rows are (cell, origin day); each is scored at all 7 horizons.
+Fixed-date chronological split (`scripts/forecast_data.py`; ~70/15/15 of the days), with a 7-day purge gap at each boundary (the label looks up to 7 days into the future, so rows near a split boundary would otherwise leak information across it). Rows are (cell, origin day); each is scored at all 7 horizons.
 
 | Split | Rows | Date range | Positive rate |
 |---|---|---|---|

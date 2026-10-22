@@ -53,7 +53,7 @@ best model, so test results never influence the choice.
 --------------------------------------------------------------------------
 SPLIT / LEAKAGE CONTROL
 --------------------------------------------------------------------------
-Fixed-date chronological split (common.split_masks) with 7-day purges;
+Fixed-date chronological split (forecast_data.split_masks) with 7-day purges;
 imputer fit on the train split only; feature leakage checked in stage 03
 (every feature is causal). Artifacts of models not trained on the current
 data are deleted, so nothing stale is ever presented.
@@ -80,7 +80,7 @@ from sklearn.impute import SimpleImputer
 from sklearn.tree import DecisionTreeClassifier
 
 import calibration
-import common
+import forecast_data
 import model_registry
 import model_search
 
@@ -102,8 +102,8 @@ def _write_json(path, obj):
 
 
 def calibrate(raw_val, val, kind):
-    y = val[common.TARGET_COLS].to_numpy()
-    h = np.broadcast_to(np.asarray(common.HORIZONS), y.shape)
+    y = val[forecast_data.TARGET_COLS].to_numpy()
+    h = np.broadcast_to(np.asarray(forecast_data.HORIZONS), y.shape)
     d = np.broadcast_to(val["day"].to_numpy()[:, None], y.shape)
     methods = calibration.METHODS if kind == "cumulative" else calibration.MONOTONE_SAFE
     cal = calibration.fit_calibrator(raw_val.ravel(), y.ravel(), h.ravel(), d.ravel(), methods=methods)
@@ -116,7 +116,7 @@ def calibrate(raw_val, val, kind):
 
 def main():
     p = argparse.ArgumentParser(description="Train, calibrate and register all models (stage 04).")
-    p.add_argument("--input", type=str, default=common.FEATURE_MATRIX_PATH)
+    p.add_argument("--input", type=str, default=forecast_data.FEATURE_MATRIX_PATH)
     p.add_argument("--sequences", type=str, default=model_registry.SEQUENCES_PATH)
     p.add_argument("--outdir", type=str, default="../outputs/04_models")
     p.add_argument("--skip", type=str, default="",
@@ -130,17 +130,17 @@ def main():
     if "nn" in skip:
         skip |= {f"nn_{a}" for a in NEURAL_ARCHS}
 
-    df = common.load_matrix(args.input)
+    df = forecast_data.load_matrix(args.input)
     print(f"Loaded {len(df):,} (cell, origin day) rows, {df['day'].min().date()} -> {df['day'].max().date()}")
-    tr_m, va_m, te_m = common.split_masks(df["day"])
+    tr_m, va_m, te_m = forecast_data.split_masks(df["day"])
     train, val, test = df[tr_m].reset_index(drop=True), df[va_m].reset_index(drop=True), df[te_m]
-    base_cols = common.base_feature_columns(df.columns)
+    base_cols = forecast_data.base_feature_columns(df.columns)
     nan_cols = [c for c in base_cols if df[c].isna().any()]
     fingerprint = {"input": str(args.input), "rows": int(len(df)),
                    "day_range": [str(df["day"].min()), str(df["day"].max())], "base_columns": base_cols}
     for name, part in (("train", train), ("val", val), ("test", test)):
         print(f"  {name}: {len(part):,} rows, {part['day'].min().date()} -> {part['day'].max().date()}, "
-              f"positive rate h1..h7 = {part[common.TARGET_COLS].mean().round(4).tolist()}")
+              f"positive rate h1..h7 = {part[forecast_data.TARGET_COLS].mean().round(4).tolist()}")
     del df
 
     imputer = SimpleImputer(strategy="median").fit(train[base_cols])
@@ -152,17 +152,17 @@ def main():
         (outdir / "04_imputer.pkl", lambda p: joblib.dump(imputer, p)),
         (outdir / "04_feature_columns.json", lambda p: _write_json(p, {
             "feature_columns": feature_order, "base_columns": base_cols,
-            "nan_indicator_source_columns": nan_cols, "layout": "wide (see scripts/common.py)"})),
+            "nan_indicator_source_columns": nan_cols, "layout": "wide (see scripts/forecast_data.py)"})),
         (outdir / "04_split_summary.json", lambda p: _write_json(p, {
             "train_rows": int(len(train)), "val_rows": int(len(val)), "test_rows": int(len(test)),
             "rows_are": "(cell, origin day); x7 horizon_day examples each",
             "train_date_range": [str(train["day"].min()), str(train["day"].max())],
             "val_date_range": [str(val["day"].min()), str(val["day"].max())],
             "test_date_range": [str(test["day"].min()), str(test["day"].max())],
-            "train_positive_rate": float(train[common.TARGET_COLS].to_numpy().mean()),
-            "val_positive_rate": float(val[common.TARGET_COLS].to_numpy().mean()),
-            "test_positive_rate": float(test[common.TARGET_COLS].to_numpy().mean()),
-            "purge_gap_days": common.FORECAST_HORIZON_DAYS,
+            "train_positive_rate": float(train[forecast_data.TARGET_COLS].to_numpy().mean()),
+            "val_positive_rate": float(val[forecast_data.TARGET_COLS].to_numpy().mean()),
+            "test_positive_rate": float(test[forecast_data.TARGET_COLS].to_numpy().mean()),
+            "purge_gap_days": forecast_data.FORECAST_HORIZON_DAYS,
             "cv": f"model search: fit on the first {1 - model_search.SEARCH_HOLDOUT_FRAC:.0%} of train days, "
                   f"scored on the purged last {model_search.SEARCH_HOLDOUT_FRAC:.0%} (scripts/model_search.py)"})),
     ]
@@ -190,8 +190,8 @@ def main():
             b = best[lib]
             print(f"\n=== {lib}: refit best trial (kind={b['kind']}, holdout log-loss {b['holdout_log_loss']:.5f}) ===")
             t1 = time.time()
-            Xtr, ytr, wtr, _ = model_search.examples(b["kind"], train, prep, 1.0, RANDOM_SEED)
-            Xva, yva, wva, _ = model_search.examples(b["kind"], val, prep, 1.0, RANDOM_SEED + 1)
+            Xtr, ytr, wtr, _ = forecast_data.training_examples(train, *prep, kind=b["kind"], seed=RANDOM_SEED)
+            Xva, yva, wva, _ = forecast_data.training_examples(val, *prep, kind=b["kind"], seed=RANDOM_SEED + 1)
             spw = float((ytr == 0).sum() / max((ytr == 1).sum(), 1))
             params = dict(b["params"])
             model = model_search.build_model(lib, params, b["kind"], feature_order, spw=spw)
@@ -200,7 +200,7 @@ def main():
             model = model_search.fit_model(model, lib, Xtr, ytr, wtr, Xva, yva, wva)
             timings[lib] = time.time() - t1
             print(f"  fitted on {len(ytr):,} examples, {model.best_n_} trees ({timings[lib]:.0f}s)")
-            raw_val = common.predict_cumulative(model, "hazard" if b["kind"] == "hazard" else "cumulative", val, *prep)
+            raw_val = forecast_data.predict_classifier_cumulative(model, "hazard" if b["kind"] == "hazard" else "cumulative", val, *prep)
             info = {"library": lib, "kind": b["kind"], "params": params, "n_estimators_used": model.best_n_,
                     "search_holdout_log_loss": b["holdout_log_loss"], "search_holdout_pr_auc": b["holdout_pr_auc"]}
             register(lib, {"family": "boosted_trees", "kind": b["kind"], "file": f"04_model_{lib}.pkl",
@@ -223,7 +223,7 @@ def main():
     }
     ada_keys = [k for k in ada_specs if k not in skip]
     if ada_keys:
-        Xtr, ytr, _, _ = common.training_rows(train, *prep)
+        Xtr, ytr, _, _ = forecast_data.training_examples(train, *prep)
         rng = np.random.default_rng(RANDOM_SEED)
         sub = rng.random(len(ytr)) < ADABOOST_SAMPLE_FRAC
         Xs, ys = Xtr[sub], ytr[sub]
@@ -238,7 +238,7 @@ def main():
                 model = build().fit(Xs, ys)
             timings[key] = time.time() - t1
             print(f"  fitted in {timings[key]:.0f}s")
-            raw_val = common.predict_cumulative(model, "cumulative", val, *prep)
+            raw_val = forecast_data.predict_classifier_cumulative(model, "cumulative", val, *prep)
             info = {"params": params, "sample_frac": ADABOOST_SAMPLE_FRAC, "fit_examples": int(len(ys)),
                     "params_source": "earlier full GridSearchCV over the proposal's grid (commit f238509)"}
             register(key, {"family": "adaboost", "kind": "cumulative", "file": f"04_model_{key}.pkl",

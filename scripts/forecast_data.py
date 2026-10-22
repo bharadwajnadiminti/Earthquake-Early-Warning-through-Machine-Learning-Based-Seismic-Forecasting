@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-common.py
+forecast_data.py
 
 Configuration and helpers shared by stages 03, 04, 05, 06 and
 webapp/inference.py, so the split dates, the horizon set and the
@@ -16,7 +16,7 @@ magnitude event occurs in the cell during (day, day + h]). The earlier
 horizon_day, so the file was 7x larger than the information in it and every
 consumer paid for that in memory. The model still sees exactly the same
 (features, horizon_day) -> label examples: they are produced on the fly
-per horizon by `training_rows` (training) and `predict_wide` (scoring).
+per horizon by `training_examples` (training) and `predict_wide` (scoring).
 
 --------------------------------------------------------------------------
 HORIZON HANDLING: CUMULATIVE vs DISCRETE-TIME HAZARD
@@ -31,7 +31,7 @@ can violate it. Two monotone alternatives are supported:
     q_d = P(first event on day t+d | none on days t+1..t+d-1, features at t)
     from examples that are "still at risk" on day d, and composes
         P(event by day h) = 1 - prod_{d<=h} (1 - q_d),
-    which rises with h by construction. hazard_training_rows builds those
+    which rises with h by construction. training_examples(kind="hazard") builds those
     examples from the same cumulative labels: day d is at risk iff
     target_h{d-1} = 0, and its label is target_h{d}.
 
@@ -122,51 +122,46 @@ def predict_wide(predict_fn, wide, base_cols, nan_cols, imputer, feature_order, 
     return out
 
 
-def training_rows(wide, base_cols, nan_cols, imputer, feature_order, neg_rate=1.0, seed=42):
-    """Long training examples (X, y, sample_weight, day) for every horizon_day.
+def training_examples(wide, base_cols, nan_cols, imputer, feature_order, kind="cumulative",
+                      neg_rate=1.0, seed=42, label_cutoff=None):
+    """Long training examples (X, y, sample_weight, day), one block per
+    horizon_day, sorted chronologically.
 
-    Negative downsampling: every positive example is kept, each negative
-    one with probability `neg_rate` and given weight 1/neg_rate, so the
-    weighted training distribution - and therefore the model's probability
-    scale - is unchanged in expectation (standard importance weighting for
-    rare-event data). neg_rate=1.0 keeps everything."""
+    kind="cumulative": every row at every h, label = target_h{h}.
+    kind="hazard":     discrete-time hazard examples - for day d = 1..7 only
+                       rows with no event yet (target_h{d-1} == 0; every
+                       row is at risk on d = 1), label = 1 if the first
+                       event falls on day d (= target_h{d} for those rows).
+    (Any other kind, e.g. "cumulative_mono", builds cumulative examples.)
+
+    label_cutoff: keep, per horizon, only rows whose label window has closed
+    by that date (day + h <= label_cutoff) - used by the backtest so no
+    training label looks past its cutoff (asserted, not just filtered).
+
+    Negative downsampling: every positive example is kept, each negative one
+    with probability `neg_rate` and weight 1/neg_rate, so the weighted
+    class balance - and the probability scale - is unchanged in expectation
+    (importance weighting for rare events). neg_rate=1.0 keeps everything."""
     rng = np.random.default_rng(seed)
     Xs, ys, ws, ds = [], [], [], []
     for h in HORIZONS:
-        y = wide[f"target_h{h}"].to_numpy().astype(np.int8)
+        part = wide
+        if label_cutoff is not None:
+            part = part[part["day"] + pd.Timedelta(days=h) <= label_cutoff]
+        if kind == "hazard" and h > 1:
+            part = part[part[f"target_h{h - 1}"].to_numpy() == 0]
+        y = part[f"target_h{h}"].to_numpy().astype(np.int8)
         keep = (y == 1) | (rng.random(len(y)) < neg_rate)
-        part = wide[keep]
+        part = part[keep]
+        if label_cutoff is not None:
+            assert (part["day"] + pd.Timedelta(days=h) <= label_cutoff).all(), "LEAK: label after cutoff"
         Xs.append(model_matrix(part, h, base_cols, nan_cols, imputer, feature_order))
         ys.append(y[keep])
         ws.append(np.where(y[keep] == 1, 1.0, 1.0 / neg_rate).astype(np.float32))
         ds.append(part["day"].to_numpy())
     X = pd.concat(Xs, ignore_index=True)
     day = np.concatenate(ds)
-    order = np.argsort(day, kind="stable")  # chronological, for TimeSeriesSplit
-    return (X.iloc[order].reset_index(drop=True), np.concatenate(ys)[order],
-            np.concatenate(ws)[order], day[order])
-
-
-def hazard_training_rows(wide, base_cols, nan_cols, imputer, feature_order, neg_rate=1.0, seed=42):
-    """Discrete-time hazard examples (X, y, sample_weight, day): for each
-    origin row and day d = 1..7 while no event has happened yet
-    (target_h{d-1} == 0; every row is at risk on d = 1), label = 1 if the
-    first event falls on day d (= target_h{d} for an at-risk row).
-    horizon_day holds d. Negative downsampling as in training_rows."""
-    rng = np.random.default_rng(seed)
-    Xs, ys, ws, ds = [], [], [], []
-    for d in HORIZONS:
-        at_risk = np.ones(len(wide), bool) if d == 1 else (wide[f"target_h{d - 1}"].to_numpy() == 0)
-        y = wide[f"target_h{d}"].to_numpy().astype(np.int8)
-        keep = at_risk & ((y == 1) | (rng.random(len(y)) < neg_rate))
-        part = wide[keep]
-        Xs.append(model_matrix(part, d, base_cols, nan_cols, imputer, feature_order))
-        ys.append(y[keep])
-        ws.append(np.where(y[keep] == 1, 1.0, 1.0 / neg_rate).astype(np.float32))
-        ds.append(part["day"].to_numpy())
-    X = pd.concat(Xs, ignore_index=True)
-    day = np.concatenate(ds)
-    order = np.argsort(day, kind="stable")
+    order = np.argsort(day, kind="stable")  # chronological
     return (X.iloc[order].reset_index(drop=True), np.concatenate(ys)[order],
             np.concatenate(ws)[order], day[order])
 
@@ -176,8 +171,10 @@ def hazard_to_cumulative(q):
     return 1.0 - np.cumprod(1.0 - np.clip(q, 0.0, 1.0), axis=1)
 
 
-def predict_cumulative(model, kind, wide, base_cols, nan_cols, imputer, feature_order):
-    """(n_rows, 7) uncalibrated P(event by day h) for a model of either kind."""
+def predict_classifier_cumulative(model, kind, wide, base_cols, nan_cols, imputer, feature_order):
+    """(n_rows, 7) uncalibrated P(event by day h) for a classifier with
+    predict_proba (trees, AdaBoost) of either kind. For ANY registered
+    model, neural nets included, use model_registry.predict_cumulative."""
     out = predict_wide(lambda X, h: model.predict_proba(X)[:, 1], wide, base_cols, nan_cols, imputer, feature_order)
     return hazard_to_cumulative(out) if kind == "hazard" else out
 

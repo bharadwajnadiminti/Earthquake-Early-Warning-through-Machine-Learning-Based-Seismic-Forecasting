@@ -4,7 +4,7 @@ model_search.py
 
 Step-4 model search used by stage 04 (imported; not a pipeline stage):
 a randomised hyperparameter search over XGBoost and LightGBM that also
-searches the HORIZON handling (scripts/common.py):
+searches the HORIZON handling (scripts/forecast_data.py):
 
   kind = "cumulative"       P(event by day h) learned directly
          "cumulative_mono"  same, with a monotone-increasing constraint on
@@ -36,7 +36,7 @@ from sklearn.metrics import average_precision_score, log_loss
 from xgboost import XGBClassifier
 
 import calibration
-import common
+import forecast_data
 
 SEARCH_HOLDOUT_FRAC = 0.25   # last 25% of training days = the search's hold-out (purged)
 SEARCH_FRAC = 1.0            # share of training origins used by the search (1.0 = all; lower for big data)
@@ -87,16 +87,11 @@ def fit_model(model, library, X, y, w, Xe, ye, we):
     return model
 
 
-def examples(kind, wide, prep, neg_rate, seed):
-    fn = common.hazard_training_rows if kind == "hazard" else common.training_rows
-    return fn(wide, *prep, neg_rate=neg_rate, seed=seed)
-
-
 def score_cumulative(model, kind, wide, prep):
     """Calibrated hold-out score: Platt map fit on the first half of the
     hold-out days, log-loss and PR-AUC on the second half (all 7 horizons)."""
-    p = common.predict_cumulative(model, kind, wide, *prep)
-    y = wide[common.TARGET_COLS].to_numpy()
+    p = forecast_data.predict_classifier_cumulative(model, kind, wide, *prep)
+    y = wide[forecast_data.TARGET_COLS].to_numpy()
     days = np.sort(wide["day"].unique())
     first = (wide["day"] < days[len(days) // 2]).to_numpy()
     cal = calibration.fit_one("platt", p[first].ravel(), y[first].ravel())
@@ -115,7 +110,7 @@ def random_search(train_wide, prep, n_trials, neg_rate, seed=42, libraries=("xgb
     rng = np.random.default_rng(seed)
     sub = train_wide.sample(frac=SEARCH_FRAC, random_state=seed) if SEARCH_FRAC < 1 else train_wide
     start = holdout_start(train_wide)
-    fit_w = sub[sub["day"] <= start - common.PURGE]
+    fit_w = sub[sub["day"] <= start - forecast_data.PURGE]
     hold_w = sub[sub["day"] >= start]
     log(f"Search: {len(fit_w):,} fit origins (< {start.date()} - 7 d purge), {len(hold_w):,} hold-out origins, "
         f"{n_trials} trials per library, kinds {KINDS}")
@@ -129,7 +124,8 @@ def random_search(train_wide, prep, n_trials, neg_rate, seed=42, libraries=("xgb
         plan += [(library, KINDS[t % len(KINDS)], sampler(rng)) for t in range(n_trials)]
     rows = []
     for kind in KINDS:
-        data = examples(kind, fit_w, prep, neg_rate, seed) + examples(kind, hold_w, prep, 0.3, seed + 1)
+        data = (forecast_data.training_examples(fit_w, *prep, kind=kind, neg_rate=neg_rate, seed=seed)
+                + forecast_data.training_examples(hold_w, *prep, kind=kind, neg_rate=0.3, seed=seed + 1))
         Xf, yf, wf, _, Xe, ye, we, _ = data
         for library, k, params in plan:
             if k != kind:

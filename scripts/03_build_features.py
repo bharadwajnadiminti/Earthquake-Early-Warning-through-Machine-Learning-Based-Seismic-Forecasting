@@ -25,7 +25,7 @@ earthquake forecasting research:
     reported here as the cell centroid, floor + 0.5). Restricted to
     "active" cells with >= MIN_EVENTS_PER_CELL (50) events, decided
     CAUSALLY (active_cell_table):
-      - cells with >= 50 events by common.TRAIN_END (end of training) are
+      - cells with >= 50 events by forecast_data.TRAIN_END (end of training) are
         modelled from their warm-up onward; this uses training data only;
       - any other cell JOINS on the day its cumulative count reaches 50,
         with no rows before that day.
@@ -71,7 +71,7 @@ earthquake forecasting research:
     `horizon_day` is then just another input feature (1..7) alongside the
     rolling-window features. (Storage: the matrix keeps one row per
     (cell, origin day) with seven label columns target_h1..target_h7 and is
-    expanded per horizon_day when it is used - see scripts/common.py.) A single model trained this way can (and, per
+    expanded per horizon_day when it is used - see scripts/forecast_data.py.) A single model trained this way can (and, per
     stage 05's per-horizon breakdown, does) learn that near-term risk right
     after a burst of activity is elevated relative to the far end of the
     window - the real, physically-motivated signal is short-term aftershock
@@ -224,7 +224,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 from scipy.signal import lfilter
 
-import common
+import forecast_data
 
 RANDOM_SEED = 42
 np.random.seed(RANDOM_SEED)
@@ -233,7 +233,7 @@ GRID_SIZE_DEG = 1.0
 MIN_EVENTS_PER_CELL = 50       # active-cell threshold
 WARMUP_MIN_EVENTS = 5          # per-cell warm-up before a row is emitted
 MIN_EVENTS_FOR_B = 10          # min qualifying events for a b-value to be trusted
-FORECAST_HORIZON_DAYS = common.FORECAST_HORIZON_DAYS
+FORECAST_HORIZON_DAYS = forecast_data.FORECAST_HORIZON_DAYS
 ORIGIN_STRIDE_DAYS = 1         # forecast-origin row every day (see docstring, "Temporal resolution")
 STRIDE_EPOCH = pd.Timestamp("2000-01-01", tz="UTC")
 CELLS_PER_WRITE = 100          # parquet row group = this many cells (bounds memory)
@@ -580,7 +580,7 @@ def compute_cell_features(g, all_days, mc_cell, mag_threshold, history_start=Non
 def main():
     p = argparse.ArgumentParser(description="Feature engineering + spatio-temporal target labeling (stage 03).")
     p.add_argument("--input", type=str, default="../outputs/02_processed/02_cleaned_catalog.csv")
-    p.add_argument("--output", type=str, default=common.FEATURE_MATRIX_PATH)
+    p.add_argument("--output", type=str, default=forecast_data.FEATURE_MATRIX_PATH)
     p.add_argument("--dictionary", type=str, default="../outputs/03_features/03_data_dictionary.csv")
     p.add_argument("--report", type=str, default="../outputs/03_features/03_feature_engineering_report.json")
     p.add_argument("--active-cells", type=str, default="../outputs/03_features/03_active_cells.csv")
@@ -590,9 +590,9 @@ def main():
     p.add_argument("--mag-threshold", type=float, default=4.5,
                    help="Magnitude threshold defining a 'significant' event for the label. Default 4.5.")
     p.add_argument("--min-events-per-cell", type=int, default=MIN_EVENTS_PER_CELL)
-    p.add_argument("--static-end", type=str, default=str(common.TRAIN_END.date()),
+    p.add_argument("--static-end", type=str, default=str(forecast_data.TRAIN_END.date()),
                    help="Only events up to this date choose the active cells and each cell's Mc "
-                        "(default: end of the training period, common.TRAIN_END).")
+                        "(default: end of the training period, forecast_data.TRAIN_END).")
     args = p.parse_args()
 
     in_path = Path(args.input)
@@ -633,7 +633,7 @@ def main():
     print("Computing neighbor-cell Omori intensity (full catalog)...")
     neighbor_omori = compute_neighbor_omori(df, active_cells, all_days)
 
-    target_cols = common.TARGET_COLS
+    target_cols = forecast_data.TARGET_COLS
     ordered_cols = ["day", "cell_lat", "cell_lon", "mc_cell", "historical_event_count",
                     "days_since_last_event"]
     for w in COUNT_WINDOWS:
@@ -727,8 +727,8 @@ def main():
                         cell_lat=cells_out["cell_lat"].to_numpy(), cell_lon=cells_out["cell_lon"].to_numpy())
     print(f"Daily activity sequences {seq.shape} written to: {Path(args.sequences).resolve()}")
 
-    pos_rate_by_horizon = {h: round(float(n_pos[f"target_h{h}"] / n_rows), 4) for h in common.HORIZONS}
-    pos_rate = float(n_pos.sum() / (n_rows * len(common.HORIZONS)))
+    pos_rate_by_horizon = {h: round(float(n_pos[f"target_h{h}"] / n_rows), 4) for h in forecast_data.HORIZONS}
+    pos_rate = float(n_pos.sum() / (n_rows * len(forecast_data.HORIZONS)))
     print(f"\nFeature matrix: {n_rows:,} (cell, origin day) rows x {len(ordered_cols)} columns "
           f"({len(target_cols)} label columns, one per horizon_day)")
     print(f"Dropped {dropped_warmup:,} origin rows in per-cell warm-up (< {WARMUP_MIN_EVENTS} prior events)")
@@ -753,7 +753,7 @@ def main():
         "doy_sin": "sin(2*pi*day_of_year/365.25) - cyclical seasonal encoding.",
         "doy_cos": "cos(2*pi*day_of_year/365.25) - cyclical seasonal encoding.",
     }
-    for h in common.HORIZONS:
+    for h in forecast_data.HORIZONS:
         descriptions[f"target_h{h}"] = (
             f"1 if >=1 event with magnitude >= {args.mag_threshold} occurs in this cell during (day t, day t+{h}]; "
             f"else 0. Stages 04/05 expand these into (features, horizon_day={h}) -> label examples.")
@@ -830,12 +830,12 @@ def main():
         "rows_dropped_warmup": int(dropped_warmup),
         "rows_dropped_no_label": int(dropped_no_label),
         "final_row_count": int(n_rows),
-        "final_row_count_long": int(n_rows * len(common.HORIZONS)),
+        "final_row_count_long": int(n_rows * len(forecast_data.HORIZONS)),
         "final_column_count": int(len(ordered_cols)),
         "target_positive_rate": round(float(pos_rate), 4),
         "target_positive_rate_by_horizon_day": {int(k): float(v) for k, v in pos_rate_by_horizon.items()},
         "target_positive_count": int(n_pos.sum()),
-        "target_positive_count_by_horizon_day": {int(h): int(n_pos[f"target_h{h}"]) for h in common.HORIZONS},
+        "target_positive_count_by_horizon_day": {int(h): int(n_pos[f"target_h{h}"]) for h in forecast_data.HORIZONS},
         "date_range": [str(first_day), str(last_day)],
     }
     with open(report_path, "w", encoding="utf-8") as f:

@@ -28,7 +28,7 @@ import joblib
 import numpy as np
 
 import calibration
-import common
+import forecast_data
 
 REGISTRY_FILE = "04_model_registry.json"
 SEQUENCES_PATH = "../outputs/03_features/03_daily_sequences.npz"
@@ -56,12 +56,6 @@ def load_calibrator(models_dir, entry):
         return json.load(f)
 
 
-def load_all(models_dir):
-    """{key: (entry, model, calibrator)} for every registered model."""
-    reg = read_registry(models_dir)
-    return {k: (e, load_model(models_dir, e), load_calibrator(models_dir, e)) for k, e in reg.items()}
-
-
 def predict_cumulative(entry, model, wide, prep, seq_store=None):
     """(n_rows, 7) uncalibrated P(event by day h). prep = (base_cols,
     nan_cols, imputer, feature_order) from 04_feature_columns.json /
@@ -69,13 +63,13 @@ def predict_cumulative(entry, model, wide, prep, seq_store=None):
     if entry["kind"] == "multihorizon_nn":
         return model.predict_cumulative(wide, seq_store)
     kind = "hazard" if entry["kind"] == "hazard" else "cumulative"
-    return common.predict_cumulative(model, kind, wide, *prep)
+    return forecast_data.predict_classifier_cumulative(model, kind, wide, *prep)
 
 
 def calibrated(cal, raw_wide):
     """Apply a calibrator to an (n_rows, 7) array, horizon by horizon."""
     raw_wide = np.asarray(raw_wide, dtype=float)
-    h = np.broadcast_to(np.asarray(common.HORIZONS), raw_wide.shape)
+    h = np.broadcast_to(np.asarray(forecast_data.HORIZONS), raw_wide.shape)
     return calibration.apply(cal, raw_wide.ravel(), h.ravel()).reshape(raw_wide.shape)
 
 

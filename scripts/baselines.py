@@ -2,8 +2,8 @@
 """
 baselines.py
 
-Reference forecasts the ML models are scored AGAINST (imported by stages 06
-and 09; not a pipeline stage on its own). A ROC-AUC of 0.92 means little on
+Reference forecasts the ML models are scored AGAINST (imported by stages 05
+and 06; not a pipeline stage on its own). A ROC-AUC of 0.92 means little on
 its own for this problem: most of it can come from simply knowing which
 cells are seismically active. These baselines make that explicit, so model
 skill can be quoted as improvement over a reference rather than over chance.
@@ -49,56 +49,16 @@ so they are scored on exactly the same rows with exactly the same metrics.
      level of the USGS catalog, so the triggering input is comparable
      across cells).
 
-Also here: `probabilistic_metrics` (ROC-AUC, PR-AUC, Brier, log-loss) and
-`skill_vs_reference` (Brier skill score, information gain, PR-AUC lift),
-used for every model-vs-baseline table.
+The metrics used to compare models with these baselines are in metrics.py.
 """
 
 import numpy as np
 import pandas as pd
 from scipy.optimize import minimize
 from scipy.signal import fftconvolve
-from sklearn.metrics import average_precision_score, brier_score_loss, log_loss, roc_auc_score
 
 PRIOR_ROWS = 20.0
-EPS = 1e-6
 NEIGHBOR_OFFSETS = [(-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1)]
-
-
-# --------------------------------------------------------------------- metrics
-def probabilistic_metrics(y, p):
-    y = np.asarray(y)
-    p = np.clip(np.asarray(p, dtype=float), EPS, 1 - EPS)
-    two_classes = len(np.unique(y)) > 1
-    return {
-        "roc_auc": float(roc_auc_score(y, p)) if two_classes else None,
-        "pr_auc": float(average_precision_score(y, p)) if two_classes else None,
-        "brier": float(brier_score_loss(y, p)),
-        "log_loss": float(log_loss(y, p, labels=[0, 1])),
-        "mean_predicted": float(p.mean()),
-        "positive_rate": float(y.mean()),
-        "n": int(len(y)),
-        "n_positive": int(y.sum()),
-    }
-
-
-def skill_vs_reference(m, ref):
-    """Skill of metrics dict `m` relative to reference metrics dict `ref`
-    (both from probabilistic_metrics on the same rows).
-      brier_skill_score  = 1 - Brier/Brier_ref   (>0 = better than reference)
-      info_gain_per_row  = logloss_ref - logloss (nats; >0 = better)
-      info_gain_per_event= the same total log-likelihood gain divided by the
-                           number of positive rows - the CSEP-style
-                           "information gain per earthquake"
-      pr_auc_lift        = PR-AUC / PR-AUC_ref"""
-    gain_total = (ref["log_loss"] - m["log_loss"]) * m["n"]
-    return {
-        "brier_skill_score": 1 - m["brier"] / ref["brier"],
-        "info_gain_per_row": ref["log_loss"] - m["log_loss"],
-        "info_gain_per_event": gain_total / max(m["n_positive"], 1),
-        "pr_auc_lift": (m["pr_auc"] / ref["pr_auc"]) if (m["pr_auc"] and ref["pr_auc"]) else None,
-        "roc_auc_delta": (m["roc_auc"] - ref["roc_auc"]) if (m["roc_auc"] and ref["roc_auc"]) else None,
-    }
 
 
 # ------------------------------------------------------------------- baselines

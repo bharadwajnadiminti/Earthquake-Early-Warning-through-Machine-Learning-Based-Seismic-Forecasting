@@ -28,9 +28,9 @@ reported separately and clearly labeled), a confusion matrix, and a
 calibration curve (+ Brier score). All three are compared in one table.
 ROC curves, PR curves, and feature-importance plots are saved as PNG.
 
-Rows: every (cell, origin day) of the TEST split (common.split_masks) x
+Rows: every (cell, origin day) of the TEST split (forecast_data.split_masks) x
 every horizon_day 1..7 - the wide stage-03 matrix is expanded per horizon
-exactly as in training (scripts/common.py), so each test example is scored
+exactly as in training (scripts/forecast_data.py), so each test example is scored
 once per horizon_day.
 
 Input:  ../outputs/03_features/03_feature_matrix.parquet
@@ -75,15 +75,16 @@ from sklearn.metrics import (
 )
 
 import baselines
+import metrics
 import calibration
-import common
+import forecast_data
 import model_registry
 
 RANDOM_SEED = 42
 np.random.seed(RANDOM_SEED)
 sns.set_theme(style="whitegrid")
 
-FORECAST_HORIZON_DAYS = common.FORECAST_HORIZON_DAYS
+FORECAST_HORIZON_DAYS = forecast_data.FORECAST_HORIZON_DAYS
 BASELINE_TRAIN_ORIGIN_FRAC = 0.4   # share of train (cell, day) origins used to fit the baselines (memory)
 PERSISTENCE_COLS = [f"rolling_max_mag_{w}d" for w in baselines.PersistenceBaseline.WINDOWS]
 
@@ -96,7 +97,7 @@ COLORS = {"AdaBoost + Decision Tree": "#4C72B0", "AdaBoost + Random Forest": "#D
 
 def main():
     p = argparse.ArgumentParser(description="Evaluate every registered model on the test split (stage 05).")
-    p.add_argument("--features", type=str, default=common.FEATURE_MATRIX_PATH)
+    p.add_argument("--features", type=str, default=forecast_data.FEATURE_MATRIX_PATH)
     p.add_argument("--models-dir", type=str, default="../outputs/04_models")
     p.add_argument("--outdir", type=str, default="../outputs/05_metrics")
     p.add_argument("--catalog", type=str, default="../outputs/02_processed/02_cleaned_catalog.csv",
@@ -110,11 +111,11 @@ def main():
     outdir.mkdir(parents=True, exist_ok=True)
 
     print(f"Loading the test split of {args.features} ...")
-    test = common.load_matrix(args.features, start=common.VAL_END + pd.Timedelta(days=1))
-    test = test[common.split_masks(test["day"])[2]].reset_index(drop=True)
-    test_long = common.long_frame(test, extra_cols=PERSISTENCE_COLS)
+    test = forecast_data.load_matrix(args.features, start=forecast_data.VAL_END + pd.Timedelta(days=1))
+    test = test[forecast_data.split_masks(test["day"])[2]].reset_index(drop=True)
+    test_long = forecast_data.long_frame(test, extra_cols=PERSISTENCE_COLS)
     yte = test_long["target"].to_numpy()
-    print(f"Test split: {len(test):,} (cell, origin day) rows x {len(common.HORIZONS)} horizons = "
+    print(f"Test split: {len(test):,} (cell, origin day) rows x {len(forecast_data.HORIZONS)} horizons = "
           f"{len(yte):,} examples, {test['day'].min().date()} -> {test['day'].max().date()}, "
           f"positive rate={yte.mean():.4f}")
 
@@ -144,11 +145,11 @@ def main():
         cal = model_registry.load_calibrator(models_dir, entry)
         raw_w = model_registry.predict_cumulative(entry, model, test, prep, seq_store)
         raw_wide_by_model[name] = raw_w
-        raw = common.flatten_wide(raw_w)
+        raw = forecast_data.flatten_wide(raw_w)
         proba = calibration.apply(cal, raw, h_te)
         proba_by_model[name] = proba
-        raw_metrics = baselines.probabilistic_metrics(yte, raw)
-        cal_metrics = baselines.probabilistic_metrics(yte, proba)
+        raw_metrics = metrics.probabilistic_metrics(yte, raw)
+        cal_metrics = metrics.probabilistic_metrics(yte, proba)
         calibration_rows.append({"model": name, "calibrator": cal["method"] if cal else "none",
                                  **{f"raw_{k}": raw_metrics[k] for k in ("roc_auc", "pr_auc", "brier", "log_loss", "mean_predicted")},
                                  **{f"cal_{k}": cal_metrics[k] for k in ("roc_auc", "pr_auc", "brier", "log_loss", "mean_predicted")},
@@ -167,7 +168,7 @@ def main():
         cm = confusion_matrix(yte, pred_05)
         frac_pos, mean_pred = calibration_curve(yte, proba, n_bins=10, strategy="quantile")
 
-        metrics = {
+        model_metrics = {
             "roc_auc": float(roc_auc_score(yte, proba)),
             "pr_auc": float(average_precision_score(yte, proba)),
             "precision_at_0.5": float(precision_score(yte, pred_05, zero_division=0)),
@@ -178,7 +179,7 @@ def main():
             "recall_at_best_f1": float(recall_score(yte, pred_bestf1, zero_division=0)),
             "f1_at_best_f1_threshold": float(f1_score(yte, pred_bestf1, zero_division=0)),
             "brier_score": float(brier_score_loss(yte, proba)),
-            "log_loss": float(log_loss(yte, np.clip(proba, baselines.EPS, 1 - baselines.EPS))),
+            "log_loss": float(log_loss(yte, np.clip(proba, metrics.EPS, 1 - metrics.EPS))),
             "confusion_matrix_at_0.5": cm.tolist(),  # [[TN, FP], [FN, TP]]
             "n_test": int(len(yte)),
             "n_positive_test": int(yte.sum()),
@@ -187,14 +188,14 @@ def main():
             "val_log_loss": entry["val_log_loss"],
             "uncalibrated": {k: raw_metrics[k] for k in ("roc_auc", "pr_auc", "brier", "log_loss", "mean_predicted")},
         }
-        results[name] = metrics
+        results[name] = model_metrics
         roc_data[name] = (fpr, tpr)
         pr_data[name] = (recall_arr, precision_arr)
         cal_data[name] = (mean_pred, frac_pos)
 
-        print(f"\n{name}: ROC-AUC={metrics['roc_auc']:.4f}  PR-AUC={metrics['pr_auc']:.4f}  "
-              f"F1@0.5={metrics['f1_at_0.5']:.4f}  Brier={metrics['brier_score']:.4f}  "
-              f"LogLoss={metrics['log_loss']:.4f}")
+        print(f"\n{name}: ROC-AUC={model_metrics['roc_auc']:.4f}  PR-AUC={model_metrics['pr_auc']:.4f}  "
+              f"F1@0.5={model_metrics['f1_at_0.5']:.4f}  Brier={model_metrics['brier_score']:.4f}  "
+              f"LogLoss={model_metrics['log_loss']:.4f}")
         print(f"  Confusion matrix @0.5 [[TN,FP],[FN,TP]]: {cm.tolist()}")
 
         # feature importance
@@ -269,11 +270,11 @@ def main():
     print(justification)
 
     # --- baselines + skill ----------------------------------------------------------
-    train = common.load_matrix(args.features, columns=["day", "cell_lat", "cell_lon", *PERSISTENCE_COLS,
-                                                        *common.TARGET_COLS], end=common.TRAIN_END)
-    train = train[common.split_masks(train["day"])[0]]
+    train = forecast_data.load_matrix(args.features, columns=["day", "cell_lat", "cell_lon", *PERSISTENCE_COLS,
+                                                        *forecast_data.TARGET_COLS], end=forecast_data.TRAIN_END)
+    train = train[forecast_data.split_masks(train["day"])[0]]
     train = train.sample(frac=BASELINE_TRAIN_ORIGIN_FRAC, random_state=RANDOM_SEED).sort_values("day")
-    train_long = common.long_frame(train, extra_cols=PERSISTENCE_COLS)
+    train_long = forecast_data.long_frame(train, extra_cols=PERSISTENCE_COLS)
     del train
     print(f"\nFitting baselines on {len(train_long):,} train examples ({BASELINE_TRAIN_ORIGIN_FRAC:.0%} of train "
           f"origins) - see baselines.py ...")
@@ -286,7 +287,7 @@ def main():
     for bname, b in fitted.items():
         bp = b.predict(test_long)
         proba_by_model[bname] = bp
-        baseline_metrics[bname] = baselines.probabilistic_metrics(yte, bp)
+        baseline_metrics[bname] = metrics.probabilistic_metrics(yte, bp)
         baseline_params[bname] = getattr(b, "params", None)
         fpr, tpr, _ = roc_curve(yte, bp)
         precision_arr, recall_arr, _ = precision_recall_curve(yte, bp)
@@ -300,9 +301,9 @@ def main():
 
     skill_rows = []
     for name in results:
-        mm = baselines.probabilistic_metrics(yte, proba_by_model[name])
+        mm = metrics.probabilistic_metrics(yte, proba_by_model[name])
         for bname, bm in baseline_metrics.items():
-            skill_rows.append({"model": name, "reference": bname, **baselines.skill_vs_reference(mm, bm)})
+            skill_rows.append({"model": name, "reference": bname, **metrics.skill_vs_reference(mm, bm)})
     skill_df = pd.DataFrame(skill_rows)
     skill_df.to_csv(outdir / "05_skill_vs_baselines.csv", index=False)
     print("\n=== Skill relative to baselines (BSS>0 / info gain>0 = better than the reference) ===")
@@ -326,7 +327,7 @@ def main():
                 "roc_auc": float(roc_auc_score(y_h, p_h)) if len(np.unique(y_h)) > 1 else None,
                 "pr_auc": float(average_precision_score(y_h, p_h)) if len(np.unique(y_h)) > 1 else None,
                 "brier": float(brier_score_loss(y_h, p_h)),
-                "log_loss": float(log_loss(y_h, np.clip(p_h, baselines.EPS, 1 - baselines.EPS), labels=[0, 1])),
+                "log_loss": float(log_loss(y_h, np.clip(p_h, metrics.EPS, 1 - metrics.EPS), labels=[0, 1])),
             }
             horizon_rows.append(row)
     horizon_df = pd.DataFrame(horizon_rows)

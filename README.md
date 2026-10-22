@@ -31,7 +31,8 @@ cd ../webapp && py -3.14 app.py   # http://127.0.0.1:5000 (needs webapp/.google_
 ```
 dataset/   USGS catalog (git-ignored; rebuilt by stage 01)
 scripts/   pipeline stages 01-07, in run order, plus shared modules:
-           common.py (split, wide matrix), baselines.py (cell rate, persistence, ETAS),
+           forecast_data.py (split, wide matrix), baselines.py (cell rate, persistence, ETAS),
+           metrics.py (scores, skill, week-block bootstrap CIs),
            calibration.py, model_search.py, model_registry.py, deep_models.py (Keras)
 outputs/   one folder per stage (02-07), files prefixed with the stage number;
            large intermediates git-ignored
@@ -45,7 +46,7 @@ Each (cell, day) row gets causal features (rolling counts, magnitudes,
 energy, b-values, decay and neighbour activity, cell priors, Omori-Utsu
 intensity, depth) and seven labels, one per horizon. Active cells are chosen
 causally (no future data). Train / validation / test are fixed date ranges
-with 7-day purges (`scripts/common.py`). Models: XGBoost and LightGBM
+with 7-day purges (`scripts/forecast_data.py`). Models: XGBoost and LightGBM
 (random search over hyperparameters and horizon handling, incl. a
 discrete-time hazard model), AdaBoost + Decision Tree / Random Forest, and
 Keras MLP, 1D-CNN, GRU, LSTM, Bi-LSTM nets with a monotone 7-horizon head.

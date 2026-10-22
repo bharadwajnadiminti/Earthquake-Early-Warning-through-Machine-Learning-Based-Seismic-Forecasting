@@ -107,7 +107,7 @@ def _load_script_module(filename, module_name):
     module only defines functions/constants - any `main()` is guarded by
     `if __name__ == "__main__"` and never runs here."""
     if str(SCRIPTS_DIR) not in sys.path:
-        sys.path.insert(0, str(SCRIPTS_DIR))   # the stage modules import each other (e.g. `import common`)
+        sys.path.insert(0, str(SCRIPTS_DIR))   # the stage modules import each other (e.g. `import forecast_data`)
     spec = importlib.util.spec_from_file_location(module_name, str(SCRIPTS_DIR / filename))
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -120,7 +120,7 @@ def _load_feature_engineering_module():
 
 _feat_mod = _load_feature_engineering_module()
 _calibration = _load_script_module("calibration.py", "stage05_calibration")
-import common as _common  # noqa: E402 (scripts/ is on sys.path after the loads above)
+import forecast_data as _forecast_data  # noqa: E402 (scripts/ is on sys.path after the loads above)
 import model_registry as _registry  # noqa: E402
 
 _REGISTRY = _registry.read_registry(MODELS_DIR)
@@ -135,7 +135,7 @@ _cache = {"forecast_df": None, "asof_date": None}
 _TARGET_COLS = [f"target_h{d}" for d in range(1, FORECAST_HORIZON_DAYS + 1)]
 
 
-STATIC_END = _common.TRAIN_END
+STATIC_END = _forecast_data.TRAIN_END
 
 
 def _active_cells(df, min_events_per_cell=None):
@@ -284,7 +284,7 @@ def _load_model_artifacts():
         feat_info = json.load(f)
     feature_cols = feat_info["feature_columns"]
     # base_columns = the horizon-independent inputs the imputer was fit on
-    # (stage 04 adds horizon_day separately - see scripts/common.py)
+    # (stage 04 adds horizon_day separately - see scripts/forecast_data.py)
     base_cols = feat_info["base_columns"]
     nan_source_cols = feat_info["nan_indicator_source_columns"]
     imputer = joblib.load(MODELS_DIR / "04_imputer.pkl")
