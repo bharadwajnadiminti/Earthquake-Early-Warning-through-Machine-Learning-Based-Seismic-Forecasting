@@ -1,0 +1,21 @@
+flowchart LR
+  subgraph Theory
+    GR[Gutenberg-Richter law: b-value]
+    OU[Omori-Utsu law: aftershock decay]
+    ET[ETAS: triggering, spatial clustering]
+    MC[Catalog completeness Mc]
+  end
+  subgraph Features[Causal features]
+    F1[magnitude stats, b-values, M>=4.5 counts]
+    F2[Omori intensity, decayed counts, recency]
+    F3[neighbour activity, cell prior hit rates]
+    F4[per-cell Mc, event counts, depth]
+  end
+  GR --> F1
+  OU --> F2
+  ET --> F3
+  MC --> F4
+  F1 & F2 & F3 & F4 --> M[Models: boosted trees, AdaBoost, neural nets + horizon handling]
+  M --> P[Calibrated P(M>=4.5 within h days)]
+  P --> W[Early-warning map + G-R magnitude readout]
+  B[Baselines: cell rate, persistence, ETAS] -.compare.-> P

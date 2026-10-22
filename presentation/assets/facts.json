@@ -1,0 +1,1008 @@
+{
+  "catalog_raw_rows": {
+    "value": 246473,
+    "source": "outputs/02_processed/02_cleaning_report.json"
+  },
+  "catalog_clean_rows": {
+    "value": 246453,
+    "source": "outputs/02_processed/02_cleaning_report.json"
+  },
+  "catalog_date_range": {
+    "value": [
+      "2025-01-01 00:02:10.026000+00:00",
+      "2026-10-21 09:34:27.737000+00:00"
+    ],
+    "source": "outputs/02_processed/02_cleaning_report.json"
+  },
+  "cleaning_removed": {
+    "value": {
+      "duplicate_ids": 0,
+      "missing_mag_or_magtype": 20,
+      "missing_time": 0,
+      "non_matching_eventtype": 0,
+      "out_of_physical_bounds": 0,
+      "below_min_magnitude": 0
+    },
+    "source": "outputs/02_processed/02_cleaning_report.json"
+  },
+  "n_active_cells": {
+    "value": 383,
+    "source": "outputs/03_features/03_feature_engineering_report.json"
+  },
+  "n_active_cells_by_static_end": {
+    "value": 298,
+    "source": "outputs/03_features/03_feature_engineering_report.json"
+  },
+  "n_cells_joined_after_static_end": {
+    "value": 85,
+    "source": "outputs/03_features/03_feature_engineering_report.json"
+  },
+  "n_total_cells_with_any_event": {
+    "value": 4689,
+    "source": "outputs/03_features/03_feature_engineering_report.json"
+  },
+  "active_cell_event_coverage_pct": {
+    "value": 89.95,
+    "source": "outputs/03_features/03_feature_engineering_report.json"
+  },
+  "final_row_count": {
+    "value": 192736,
+    "source": "outputs/03_features/03_feature_engineering_report.json"
+  },
+  "final_row_count_long": {
+    "value": 1349152,
+    "source": "outputs/03_features/03_feature_engineering_report.json"
+  },
+  "target_positive_count": {
+    "value": 41997,
+    "source": "outputs/03_features/03_feature_engineering_report.json"
+  },
+  "target_positive_rate": {
+    "value": 0.0311,
+    "source": "outputs/03_features/03_feature_engineering_report.json"
+  },
+  "target_positive_rate_by_horizon_day": {
+    "value": {
+      "1": 0.0109,
+      "2": 0.0189,
+      "3": 0.0259,
+      "4": 0.0322,
+      "5": 0.038,
+      "6": 0.0434,
+      "7": 0.0486
+    },
+    "source": "outputs/03_features/03_feature_engineering_report.json"
+  },
+  "mag_threshold": {
+    "value": 4.5,
+    "source": "outputs/03_features/03_feature_engineering_report.json"
+  },
+  "min_events_per_cell": {
+    "value": 50,
+    "source": "outputs/03_features/03_feature_engineering_report.json"
+  },
+  "warmup_min_events": {
+    "value": 5,
+    "source": "outputs/03_features/03_feature_engineering_report.json"
+  },
+  "final_column_count": {
+    "value": 50,
+    "source": "outputs/03_features/03_feature_engineering_report.json"
+  },
+  "n_base_features": {
+    "value": 42,
+    "source": "outputs/04_models/04_feature_columns.json"
+  },
+  "n_missing_flags": {
+    "value": 14,
+    "source": "outputs/04_models/04_feature_columns.json"
+  },
+  "n_tree_inputs": {
+    "value": 57,
+    "source": "outputs/04_models/04_feature_columns.json"
+  },
+  "split": {
+    "value": {
+      "train_rows": 123143,
+      "val_rows": 31794,
+      "test_rows": 33294,
+      "train_date_range": [
+        "2025-01-01 00:00:00+00:00",
+        "2026-03-24 00:00:00+00:00"
+      ],
+      "val_date_range": [
+        "2026-04-01 00:00:00+00:00",
+        "2026-07-08 00:00:00+00:00"
+      ],
+      "test_date_range": [
+        "2026-07-16 00:00:00+00:00",
+        "2026-10-14 00:00:00+00:00"
+      ],
+      "train_positive_rate": 0.030433839403898603,
+      "val_positive_rate": 0.031834398224283106,
+      "test_positive_rate": 0.03311192921933596
+    },
+    "source": "outputs/04_models/04_split_summary.json"
+  },
+  "registry": {
+    "value": {
+      "Neural net: MLP": {
+        "kind": "multihorizon_nn",
+        "val_log_loss": 0.09974
+      },
+      "Neural net: 1D-CNN": {
+        "kind": "multihorizon_nn",
+        "val_log_loss": 0.09975
+      },
+      "Neural net: GRU": {
+        "kind": "multihorizon_nn",
+        "val_log_loss": 0.09941
+      },
+      "Neural net: LSTM": {
+        "kind": "multihorizon_nn",
+        "val_log_loss": 0.09964
+      },
+      "Neural net: Bi-LSTM": {
+        "kind": "multihorizon_nn",
+        "val_log_loss": 0.09945
+      },
+      "XGBoost": {
+        "kind": "hazard",
+        "val_log_loss": 0.10159
+      },
+      "LightGBM": {
+        "kind": "cumulative",
+        "val_log_loss": 0.10112
+      },
+      "AdaBoost + Decision Tree": {
+        "kind": "cumulative",
+        "val_log_loss": 0.10615
+      },
+      "AdaBoost + Random Forest": {
+        "kind": "cumulative",
+        "val_log_loss": 0.10757
+      }
+    },
+    "source": "outputs/04_models/04_model_registry.json"
+  },
+  "training_seconds": {
+    "value": {
+      "nn_mlp": 8.394619941711426,
+      "nn_cnn": 33.76296401023865,
+      "nn_gru": 46.50751304626465,
+      "nn_lstm": 58.7162971496582,
+      "nn_bilstm": 90.92166996002197
+    },
+    "source": "outputs/04_models/04_training_timings.json"
+  },
+  "test_metrics": {
+    "value": {
+      "Neural net: MLP": {
+        "roc_auc": 0.9216,
+        "pr_auc": 0.3479,
+        "brier_score": 0.0258,
+        "log_loss": 0.0949
+      },
+      "Neural net: 1D-CNN": {
+        "roc_auc": 0.9216,
+        "pr_auc": 0.3443,
+        "brier_score": 0.0259,
+        "log_loss": 0.095
+      },
+      "Neural net: GRU": {
+        "roc_auc": 0.9231,
+        "pr_auc": 0.3526,
+        "brier_score": 0.0257,
+        "log_loss": 0.0943
+      },
+      "Neural net: LSTM": {
+        "roc_auc": 0.9229,
+        "pr_auc": 0.3493,
+        "brier_score": 0.0258,
+        "log_loss": 0.0945
+      },
+      "Neural net: Bi-LSTM": {
+        "roc_auc": 0.9211,
+        "pr_auc": 0.3512,
+        "brier_score": 0.0257,
+        "log_loss": 0.0948
+      },
+      "XGBoost": {
+        "roc_auc": 0.9228,
+        "pr_auc": 0.3432,
+        "brier_score": 0.0259,
+        "log_loss": 0.0949
+      },
+      "LightGBM": {
+        "roc_auc": 0.9205,
+        "pr_auc": 0.3495,
+        "brier_score": 0.026,
+        "log_loss": 0.0954
+      },
+      "AdaBoost + Decision Tree": {
+        "roc_auc": 0.9067,
+        "pr_auc": 0.2364,
+        "brier_score": 0.0271,
+        "log_loss": 0.1002
+      },
+      "AdaBoost + Random Forest": {
+        "roc_auc": 0.9046,
+        "pr_auc": 0.2626,
+        "brier_score": 0.0274,
+        "log_loss": 0.1022
+      }
+    },
+    "source": "outputs/05_metrics/05_evaluation_metrics.json"
+  },
+  "baseline_metrics": {
+    "value": {
+      "Baseline: cell base rate": {
+        "roc_auc": 0.8372,
+        "pr_auc": 0.1351,
+        "brier": 0.0318,
+        "log_loss": 0.1253
+      },
+      "Baseline: recent-activity persistence": {
+        "roc_auc": 0.8924,
+        "pr_auc": 0.206,
+        "brier": 0.0284,
+        "log_loss": 0.1062
+      },
+      "Baseline: ETAS (Omori-Utsu)": {
+        "roc_auc": 0.9143,
+        "pr_auc": 0.3388,
+        "brier": 0.0261,
+        "log_loss": 0.0969
+      }
+    },
+    "source": "outputs/05_metrics/05_baseline_metrics.json"
+  },
+  "etas_params": {
+    "value": {
+      "alpha": 0.1,
+      "p": 1.3,
+      "c_days": 0.05,
+      "beta": 0.13776082791068336,
+      "K": 0.04670569465509926,
+      "neighbor_weight": 0.07292580505162673,
+      "m_trig": 4.0,
+      "train_nll": 0.07578464881964365,
+      "fit_rows": 344799
+    },
+    "source": "outputs/05_metrics/05_baseline_metrics.json"
+  },
+  "best_model": {
+    "value": "Neural net: GRU",
+    "source": "outputs/05_metrics/05_best_model.json"
+  },
+  "calibration_effect": {
+    "value": [
+      {
+        "model": "Neural net: MLP",
+        "calibrator": "platt",
+        "raw_brier": 0.0259,
+        "cal_brier": 0.0258,
+        "raw_mean_predicted": 0.0315,
+        "cal_mean_predicted": 0.0356,
+        "positive_rate": 0.0331
+      },
+      {
+        "model": "Neural net: 1D-CNN",
+        "calibrator": "platt",
+        "raw_brier": 0.0259,
+        "cal_brier": 0.0259,
+        "raw_mean_predicted": 0.0317,
+        "cal_mean_predicted": 0.0351,
+        "positive_rate": 0.0331
+      },
+      {
+        "model": "Neural net: GRU",
+        "calibrator": "platt",
+        "raw_brier": 0.0258,
+        "cal_brier": 0.0257,
+        "raw_mean_predicted": 0.0321,
+        "cal_mean_predicted": 0.0359,
+        "positive_rate": 0.0331
+      },
+      {
+        "model": "Neural net: LSTM",
+        "calibrator": "platt",
+        "raw_brier": 0.0258,
+        "cal_brier": 0.0258,
+        "raw_mean_predicted": 0.0328,
+        "cal_mean_predicted": 0.0359,
+        "positive_rate": 0.0331
+      },
+      {
+        "model": "Neural net: Bi-LSTM",
+        "calibrator": "platt",
+        "raw_brier": 0.0258,
+        "cal_brier": 0.0257,
+        "raw_mean_predicted": 0.0325,
+        "cal_mean_predicted": 0.036,
+        "positive_rate": 0.0331
+      },
+      {
+        "model": "XGBoost",
+        "calibrator": "platt",
+        "raw_brier": 0.026,
+        "cal_brier": 0.0259,
+        "raw_mean_predicted": 0.0381,
+        "cal_mean_predicted": 0.0341,
+        "positive_rate": 0.0331
+      },
+      {
+        "model": "LightGBM",
+        "calibrator": "platt_h",
+        "raw_brier": 0.134,
+        "cal_brier": 0.026,
+        "raw_mean_predicted": 0.2399,
+        "cal_mean_predicted": 0.0331,
+        "positive_rate": 0.0331
+      },
+      {
+        "model": "AdaBoost + Decision Tree",
+        "calibrator": "isotonic",
+        "raw_brier": 0.1108,
+        "cal_brier": 0.0271,
+        "raw_mean_predicted": 0.2746,
+        "cal_mean_predicted": 0.034,
+        "positive_rate": 0.0331
+      },
+      {
+        "model": "AdaBoost + Random Forest",
+        "calibrator": "platt_h",
+        "raw_brier": 0.1269,
+        "cal_brier": 0.0274,
+        "raw_mean_predicted": 0.299,
+        "cal_mean_predicted": 0.032,
+        "positive_rate": 0.0331
+      }
+    ],
+    "source": "outputs/05_metrics/05_calibration_effect.csv"
+  },
+  "ci_vs_etas": {
+    "value": [
+      {
+        "forecast": "Neural net: MLP",
+        "metric": "roc_auc_minus_ref",
+        "estimate": 0.00727,
+        "ci_low": 0.00286,
+        "ci_high": 0.01168,
+        "n_boot": 200,
+        "n_blocks": 14
+      },
+      {
+        "forecast": "Neural net: MLP",
+        "metric": "pr_auc_minus_ref",
+        "estimate": 0.00906,
+        "ci_low": -0.0096,
+        "ci_high": 0.02546,
+        "n_boot": 200,
+        "n_blocks": 14
+      },
+      {
+        "forecast": "Neural net: MLP",
+        "metric": "brier_minus_ref",
+        "estimate": -0.00029,
+        "ci_low": -0.00065,
+        "ci_high": 0.00017,
+        "n_boot": 200,
+        "n_blocks": 14
+      },
+      {
+        "forecast": "Neural net: MLP",
+        "metric": "log_loss_minus_ref",
+        "estimate": -0.00206,
+        "ci_low": -0.00372,
+        "ci_high": -0.0002,
+        "n_boot": 200,
+        "n_blocks": 14
+      },
+      {
+        "forecast": "Neural net: 1D-CNN",
+        "metric": "roc_auc_minus_ref",
+        "estimate": 0.00726,
+        "ci_low": 0.00232,
+        "ci_high": 0.01177,
+        "n_boot": 200,
+        "n_blocks": 14
+      },
+      {
+        "forecast": "Neural net: 1D-CNN",
+        "metric": "pr_auc_minus_ref",
+        "estimate": 0.00546,
+        "ci_low": -0.01549,
+        "ci_high": 0.02361,
+        "n_boot": 200,
+        "n_blocks": 14
+      },
+      {
+        "forecast": "Neural net: 1D-CNN",
+        "metric": "brier_minus_ref",
+        "estimate": -0.00023,
+        "ci_low": -0.00071,
+        "ci_high": 0.00028,
+        "n_boot": 200,
+        "n_blocks": 14
+      },
+      {
+        "forecast": "Neural net: 1D-CNN",
+        "metric": "log_loss_minus_ref",
+        "estimate": -0.00192,
+        "ci_low": -0.00398,
+        "ci_high": 0.00024,
+        "n_boot": 200,
+        "n_blocks": 14
+      },
+      {
+        "forecast": "Neural net: GRU",
+        "metric": "roc_auc_minus_ref",
+        "estimate": 0.00885,
+        "ci_low": 0.00446,
+        "ci_high": 0.01352,
+        "n_boot": 200,
+        "n_blocks": 14
+      },
+      {
+        "forecast": "Neural net: GRU",
+        "metric": "pr_auc_minus_ref",
+        "estimate": 0.01372,
+        "ci_low": -0.00594,
+        "ci_high": 0.03029,
+        "n_boot": 200,
+        "n_blocks": 14
+      },
+      {
+        "forecast": "Neural net: GRU",
+        "metric": "brier_minus_ref",
+        "estimate": -0.00039,
+        "ci_low": -0.00083,
+        "ci_high": 7e-05,
+        "n_boot": 200,
+        "n_blocks": 14
+      },
+      {
+        "forecast": "Neural net: GRU",
+        "metric": "log_loss_minus_ref",
+        "estimate": -0.00261,
+        "ci_low": -0.00452,
+        "ci_high": -0.00068,
+        "n_boot": 200,
+        "n_blocks": 14
+      },
+      {
+        "forecast": "Neural net: LSTM",
+        "metric": "roc_auc_minus_ref",
+        "estimate": 0.00858,
+        "ci_low": 0.00453,
+        "ci_high": 0.01332,
+        "n_boot": 200,
+        "n_blocks": 14
+      },
+      {
+        "forecast": "Neural net: LSTM",
+        "metric": "pr_auc_minus_ref",
+        "estimate": 0.01042,
+        "ci_low": -0.00878,
+        "ci_high": 0.0274,
+        "n_boot": 200,
+        "n_blocks": 14
+      },
+      {
+        "forecast": "Neural net: LSTM",
+        "metric": "brier_minus_ref",
+        "estimate": -0.00033,
+        "ci_low": -0.00078,
+        "ci_high": 0.00013,
+        "n_boot": 200,
+        "n_blocks": 14
+      },
+      {
+        "forecast": "Neural net: LSTM",
+        "metric": "log_loss_minus_ref",
+        "estimate": -0.00247,
+        "ci_low": -0.00432,
+        "ci_high": -0.0005,
+        "n_boot": 200,
+        "n_blocks": 14
+      },
+      {
+        "forecast": "Neural net: Bi-LSTM",
+        "metric": "roc_auc_minus_ref",
+        "estimate": 0.00677,
+        "ci_low": 0.00186,
+        "ci_high": 0.01204,
+        "n_boot": 200,
+        "n_blocks": 14
+      },
+      {
+        "forecast": "Neural net: Bi-LSTM",
+        "metric": "pr_auc_minus_ref",
+        "estimate": 0.01233,
+        "ci_low": -0.00641,
+        "ci_high": 0.02826,
+        "n_boot": 200,
+        "n_blocks": 14
+      },
+      {
+        "forecast": "Neural net: Bi-LSTM",
+        "metric": "brier_minus_ref",
+        "estimate": -0.00037,
+        "ci_low": -0.00073,
+        "ci_high": 0.0001,
+        "n_boot": 200,
+        "n_blocks": 14
+      },
+      {
+        "forecast": "Neural net: Bi-LSTM",
+        "metric": "log_loss_minus_ref",
+        "estimate": -0.00214,
+        "ci_low": -0.00377,
+        "ci_high": -9e-05,
+        "n_boot": 200,
+        "n_blocks": 14
+      },
+      {
+        "forecast": "XGBoost",
+        "metric": "roc_auc_minus_ref",
+        "estimate": 0.00855,
+        "ci_low": 0.00409,
+        "ci_high": 0.01326,
+        "n_boot": 200,
+        "n_blocks": 14
+      },
+      {
+        "forecast": "XGBoost",
+        "metric": "pr_auc_minus_ref",
+        "estimate": 0.00439,
+        "ci_low": -0.01644,
+        "ci_high": 0.02461,
+        "n_boot": 200,
+        "n_blocks": 14
+      },
+      {
+        "forecast": "XGBoost",
+        "metric": "brier_minus_ref",
+        "estimate": -0.00026,
+        "ci_low": -0.00077,
+        "ci_high": 0.00022,
+        "n_boot": 200,
+        "n_blocks": 14
+      },
+      {
+        "forecast": "XGBoost",
+        "metric": "log_loss_minus_ref",
+        "estimate": -0.00204,
+        "ci_low": -0.0043,
+        "ci_high": -4e-05,
+        "n_boot": 200,
+        "n_blocks": 14
+      },
+      {
+        "forecast": "LightGBM",
+        "metric": "roc_auc_minus_ref",
+        "estimate": 0.0062,
+        "ci_low": 0.00049,
+        "ci_high": 0.01227,
+        "n_boot": 200,
+        "n_blocks": 14
+      },
+      {
+        "forecast": "LightGBM",
+        "metric": "pr_auc_minus_ref",
+        "estimate": 0.01065,
+        "ci_low": -0.01786,
+        "ci_high": 0.03908,
+        "n_boot": 200,
+        "n_blocks": 14
+      },
+      {
+        "forecast": "LightGBM",
+        "metric": "brier_minus_ref",
+        "estimate": -0.00012,
+        "ci_low": -0.00075,
+        "ci_high": 0.00059,
+        "n_boot": 200,
+        "n_blocks": 14
+      },
+      {
+        "forecast": "LightGBM",
+        "metric": "log_loss_minus_ref",
+        "estimate": -0.00159,
+        "ci_low": -0.00427,
+        "ci_high": 0.00112,
+        "n_boot": 200,
+        "n_blocks": 14
+      },
+      {
+        "forecast": "AdaBoost + Decision Tree",
+        "metric": "roc_auc_minus_ref",
+        "estimate": -0.00757,
+        "ci_low": -0.01386,
+        "ci_high": -0.00252,
+        "n_boot": 200,
+        "n_blocks": 14
+      },
+      {
+        "forecast": "AdaBoost + Decision Tree",
+        "metric": "pr_auc_minus_ref",
+        "estimate": -0.10243,
+        "ci_low": -0.13424,
+        "ci_high": -0.06669,
+        "n_boot": 200,
+        "n_blocks": 14
+      },
+      {
+        "forecast": "AdaBoost + Decision Tree",
+        "metric": "brier_minus_ref",
+        "estimate": 0.00097,
+        "ci_low": 0.00026,
+        "ci_high": 0.00175,
+        "n_boot": 200,
+        "n_blocks": 14
+      },
+      {
+        "forecast": "AdaBoost + Decision Tree",
+        "metric": "log_loss_minus_ref",
+        "estimate": 0.00328,
+        "ci_low": 0.00059,
+        "ci_high": 0.00625,
+        "n_boot": 200,
+        "n_blocks": 14
+      },
+      {
+        "forecast": "AdaBoost + Random Forest",
+        "metric": "roc_auc_minus_ref",
+        "estimate": -0.0097,
+        "ci_low": -0.01944,
+        "ci_high": -0.00043,
+        "n_boot": 200,
+        "n_blocks": 14
+      },
+      {
+        "forecast": "AdaBoost + Random Forest",
+        "metric": "pr_auc_minus_ref",
+        "estimate": -0.07626,
+        "ci_low": -0.10482,
+        "ci_high": -0.03884,
+        "n_boot": 200,
+        "n_blocks": 14
+      },
+      {
+        "forecast": "AdaBoost + Random Forest",
+        "metric": "brier_minus_ref",
+        "estimate": 0.00132,
+        "ci_low": 0.00047,
+        "ci_high": 0.00214,
+        "n_boot": 200,
+        "n_blocks": 14
+      },
+      {
+        "forecast": "AdaBoost + Random Forest",
+        "metric": "log_loss_minus_ref",
+        "estimate": 0.00527,
+        "ci_low": 0.0016,
+        "ci_high": 0.00887,
+        "n_boot": 200,
+        "n_blocks": 14
+      },
+      {
+        "forecast": "Baseline: cell base rate",
+        "metric": "roc_auc_minus_ref",
+        "estimate": -0.07711,
+        "ci_low": -0.08471,
+        "ci_high": -0.06748,
+        "n_boot": 200,
+        "n_blocks": 14
+      },
+      {
+        "forecast": "Baseline: cell base rate",
+        "metric": "pr_auc_minus_ref",
+        "estimate": -0.2037,
+        "ci_low": -0.25288,
+        "ci_high": -0.15011,
+        "n_boot": 200,
+        "n_blocks": 14
+      },
+      {
+        "forecast": "Baseline: cell base rate",
+        "metric": "brier_minus_ref",
+        "estimate": 0.00565,
+        "ci_low": 0.00461,
+        "ci_high": 0.00682,
+        "n_boot": 200,
+        "n_blocks": 14
+      },
+      {
+        "forecast": "Baseline: cell base rate",
+        "metric": "log_loss_minus_ref",
+        "estimate": 0.02832,
+        "ci_low": 0.0239,
+        "ci_high": 0.03309,
+        "n_boot": 200,
+        "n_blocks": 14
+      },
+      {
+        "forecast": "Baseline: recent-activity persistence",
+        "metric": "roc_auc_minus_ref",
+        "estimate": -0.02188,
+        "ci_low": -0.02796,
+        "ci_high": -0.01557,
+        "n_boot": 200,
+        "n_blocks": 14
+      },
+      {
+        "forecast": "Baseline: recent-activity persistence",
+        "metric": "pr_auc_minus_ref",
+        "estimate": -0.13283,
+        "ci_low": -0.16918,
+        "ci_high": -0.08971,
+        "n_boot": 200,
+        "n_blocks": 14
+      },
+      {
+        "forecast": "Baseline: recent-activity persistence",
+        "metric": "brier_minus_ref",
+        "estimate": 0.00229,
+        "ci_low": 0.0016,
+        "ci_high": 0.00313,
+        "n_boot": 200,
+        "n_blocks": 14
+      },
+      {
+        "forecast": "Baseline: recent-activity persistence",
+        "metric": "log_loss_minus_ref",
+        "estimate": 0.00923,
+        "ci_low": 0.0066,
+        "ci_high": 0.0119,
+        "n_boot": 200,
+        "n_blocks": 14
+      }
+    ],
+    "source": "outputs/05_metrics/05_bootstrap_ci.csv"
+  },
+  "by_horizon": {
+    "value": [
+      {
+        "model": "Neural net: GRU",
+        "horizon_day": 1,
+        "positive_rate": 0.011,
+        "pr_auc": 0.2513,
+        "roc_auc": 0.9217
+      },
+      {
+        "model": "Neural net: GRU",
+        "horizon_day": 2,
+        "positive_rate": 0.0196,
+        "pr_auc": 0.2802,
+        "roc_auc": 0.9176
+      },
+      {
+        "model": "Neural net: GRU",
+        "horizon_day": 3,
+        "positive_rate": 0.0272,
+        "pr_auc": 0.3099,
+        "roc_auc": 0.9166
+      },
+      {
+        "model": "Neural net: GRU",
+        "horizon_day": 4,
+        "positive_rate": 0.0342,
+        "pr_auc": 0.3375,
+        "roc_auc": 0.916
+      },
+      {
+        "model": "Neural net: GRU",
+        "horizon_day": 5,
+        "positive_rate": 0.0406,
+        "pr_auc": 0.3609,
+        "roc_auc": 0.9162
+      },
+      {
+        "model": "Neural net: GRU",
+        "horizon_day": 6,
+        "positive_rate": 0.0467,
+        "pr_auc": 0.3755,
+        "roc_auc": 0.9149
+      },
+      {
+        "model": "Neural net: GRU",
+        "horizon_day": 7,
+        "positive_rate": 0.0525,
+        "pr_auc": 0.3947,
+        "roc_auc": 0.9149
+      },
+      {
+        "model": "Baseline: ETAS (Omori-Utsu)",
+        "horizon_day": 1,
+        "positive_rate": 0.011,
+        "pr_auc": 0.2481,
+        "roc_auc": 0.9137
+      },
+      {
+        "model": "Baseline: ETAS (Omori-Utsu)",
+        "horizon_day": 2,
+        "positive_rate": 0.0196,
+        "pr_auc": 0.2761,
+        "roc_auc": 0.9087
+      },
+      {
+        "model": "Baseline: ETAS (Omori-Utsu)",
+        "horizon_day": 3,
+        "positive_rate": 0.0272,
+        "pr_auc": 0.3016,
+        "roc_auc": 0.9064
+      },
+      {
+        "model": "Baseline: ETAS (Omori-Utsu)",
+        "horizon_day": 4,
+        "positive_rate": 0.0342,
+        "pr_auc": 0.3259,
+        "roc_auc": 0.9055
+      },
+      {
+        "model": "Baseline: ETAS (Omori-Utsu)",
+        "horizon_day": 5,
+        "positive_rate": 0.0406,
+        "pr_auc": 0.3429,
+        "roc_auc": 0.9041
+      },
+      {
+        "model": "Baseline: ETAS (Omori-Utsu)",
+        "horizon_day": 6,
+        "positive_rate": 0.0467,
+        "pr_auc": 0.3606,
+        "roc_auc": 0.9032
+      },
+      {
+        "model": "Baseline: ETAS (Omori-Utsu)",
+        "horizon_day": 7,
+        "positive_rate": 0.0525,
+        "pr_auc": 0.378,
+        "roc_auc": 0.9026
+      }
+    ],
+    "source": "outputs/05_metrics/05_metrics_by_horizon.csv"
+  },
+  "backtest": {
+    "value": {
+      "n_cutoffs": 10,
+      "seed": 42,
+      "cutoffs": [
+        "2026-07-23",
+        "2026-07-24",
+        "2026-08-03",
+        "2026-08-22",
+        "2026-09-08",
+        "2026-09-16",
+        "2026-09-18",
+        "2026-09-28",
+        "2026-10-09",
+        "2026-10-11"
+      ],
+      "cutoff_window": "test period only (after forecast_data.VAL_END)",
+      "horizon_days": 7,
+      "model": "LightGBM (cumulative), stage 04 hyperparameters held fixed, refit per cutoff",
+      "calibration": "per cutoff, fit on the last 15% of training days (purged)",
+      "mean_roc_auc": 0.9119,
+      "std_roc_auc": 0.0199,
+      "min_roc_auc": 0.8864,
+      "max_roc_auc": 0.9371,
+      "mean_pr_auc": 0.2915,
+      "mean_actual_rate_is_pr_auc_baseline": 0.0305,
+      "mean_brier": 0.0252,
+      "roc_auc_baseline": 0.5,
+      "mean_precision_at_top10": 0.2529
+    },
+    "source": "outputs/06_backtest/06_backtest_summary.json"
+  },
+  "catalog_sample_rows": {
+    "value": [
+      {
+        "time": "2026-10-21 01:04:29.196000+00:00",
+        "latitude": 35.7245,
+        "longitude": 139.9836,
+        "depth": 90.274,
+        "mag": 4.5,
+        "magType": "mb",
+        "net": "us",
+        "place": "2 km N of Honch\u014d, Japan"
+      },
+      {
+        "time": "2026-10-21 01:20:02.961000+00:00",
+        "latitude": 4.5985,
+        "longitude": -82.7031,
+        "depth": 10.0,
+        "mag": 5.0,
+        "magType": "mww",
+        "net": "us",
+        "place": "south of Panama"
+      },
+      {
+        "time": "2026-10-21 04:23:28.083000+00:00",
+        "latitude": -14.035,
+        "longitude": 165.8331,
+        "depth": 10.0,
+        "mag": 4.7,
+        "magType": "mb",
+        "net": "us",
+        "place": "173 km NW of Port-Olry, Vanuatu"
+      },
+      {
+        "time": "2026-10-21 07:44:16.055000+00:00",
+        "latitude": -7.5619,
+        "longitude": 128.1355,
+        "depth": 122.687,
+        "mag": 5.1,
+        "magType": "mb",
+        "net": "us",
+        "place": "164 km NE of Lospalos, Timor Leste"
+      },
+      {
+        "time": "2026-10-21 08:37:41.317000+00:00",
+        "latitude": 13.0297,
+        "longitude": 125.5898,
+        "depth": 10.0,
+        "mag": 5.2,
+        "magType": "mb",
+        "net": "us",
+        "place": "68 km NE of Cabatuan, Philippines"
+      }
+    ],
+    "source": "outputs/02_processed/02_cleaned_catalog.csv (last 5 M>=4.5 rows)"
+  },
+  "feature_sample_rows": {
+    "value": [
+      {
+        "day": "2025-02-14",
+        "cell_lat": 65.5,
+        "cell_lon": -168.5,
+        "rolling_count_30d": 30.0,
+        "sig_count_30d": 1.0,
+        "omori_rate_own": 0.3449999988079071,
+        "cell_hit_rate_h7": 0.18400000035762787,
+        "b_value_365d": 0.6140000224113464,
+        "target_h1": 0,
+        "target_h7": 1
+      },
+      {
+        "day": "2025-02-15",
+        "cell_lat": 65.5,
+        "cell_lon": -168.5,
+        "rolling_count_30d": 31.0,
+        "sig_count_30d": 1.0,
+        "omori_rate_own": 0.3140000104904175,
+        "cell_hit_rate_h7": 0.17900000512599945,
+        "b_value_365d": 0.6140000224113464,
+        "target_h1": 1,
+        "target_h7": 1
+      },
+      {
+        "day": "2026-10-13",
+        "cell_lat": 69.5,
+        "cell_lon": -143.5,
+        "rolling_count_30d": 4.0,
+        "sig_count_30d": 0.0,
+        "omori_rate_own": 0.008999999612569809,
+        "cell_hit_rate_h7": 0.0,
+        "b_value_365d": 0.4740000069141388,
+        "target_h1": 0,
+        "target_h7": 0
+      },
+      {
+        "day": "2026-10-14",
+        "cell_lat": 69.5,
+        "cell_lon": -143.5,
+        "rolling_count_30d": 4.0,
+        "sig_count_30d": 0.0,
+        "omori_rate_own": 0.008999999612569809,
+        "cell_hit_rate_h7": 0.0,
+        "b_value_365d": 0.4740000069141388,
+        "target_h1": 0,
+        "target_h7": 0
+      }
+    ],
+    "source": "outputs/03_features/03_feature_matrix.parquet"
+  }
+}

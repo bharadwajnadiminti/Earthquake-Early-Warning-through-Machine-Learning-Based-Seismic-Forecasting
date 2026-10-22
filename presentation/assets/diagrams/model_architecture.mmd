@@ -1,0 +1,7 @@
+flowchart LR
+  T[Tabular features: 42 causal features + 14 missing-value flags] --> D1[Dense 128 -> Dense 128]
+  S[Last 30 days of activity: 5 channels] --> R[GRU / LSTM / Bi-LSTM or 1D-CNN]
+  D1 --> C[Concatenate -> Dense 64]
+  R --> C
+  C --> Q[7 daily hazards q1..q7]
+  Q --> P["P(by day h) = 1 - prod(1 - q_d), d <= h"]

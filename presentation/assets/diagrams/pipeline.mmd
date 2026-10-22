@@ -1,0 +1,9 @@
+flowchart LR
+  A[USGS FDSN event API] --> B[01 Fetch: incremental, dedupe by ID]
+  B --> C[02 Preprocess: clean, UTC, sort]
+  C --> D[03 Build features: 1 deg grid, causal features + 7 labels]
+  D --> E[04 Train: 9 models, search, calibration]
+  E --> F[05 Evaluate: test split vs 3 baselines + CIs]
+  F --> G[06 Backtest: retrain at 10 forecast dates]
+  G --> H[07 Report]
+  E --> I[Web dashboard: Flask + Google Maps, P(M>=4.5 by day 1-7)]
