@@ -37,7 +37,7 @@ scripts/   pipeline stages 01-07, in run order, plus shared modules:
 outputs/   one folder per stage (02-07), files prefixed with the stage number;
            large intermediates git-ignored
 webapp/    Flask dashboard + tests
-docs/      project proposal deck
+docs/      project proposal deck, report template, report/ (draft report + build_report.py)
 ```
 
 ## Method in one paragraph
