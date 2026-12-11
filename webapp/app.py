@@ -23,23 +23,16 @@ today-snapshot a genuinely different question at each position ("risk by
 tomorrow" vs. "risk by day 7"), rather than replaying one fixed-window
 number (an earlier version of this project's target only had one 7-day
 window total, so every slider position looked identical - see
-inference.py's module docstring for the fix). Each point's popup also shows
-a Gutenberg-Richter magnitude readout (most-likely / severe-scenario), not
-a single deterministic magnitude - see inference.py's `_magnitude_estimate`
-for why a point value would be dishonest here.
+inference.py's module docstring for the fix).
 
-No external API key required (Leaflet + Esri tiles, not the Google Maps JS
-API the original had a key hardcoded for - tested that exact original code,
-Google has discontinued `google.maps.visualization.HeatmapLayer` entirely
-as of Maps JS API v3.65, unrelated to the key's validity or this project).
-Points, not a blended heatmap: one circle marker per active cell, colored/
-sized continuously by that cell's own predicted probability, so real day-
-to-day changes are visible even when they don't cross an old bucket edge.
+Map: Google Maps JS API, key read from webapp/.google_maps_key (see below).
+Google has discontinued `google.maps.visualization.HeatmapLayer`, which the
+reference app used, so each elevated-risk cell is drawn as one fixed-size
+circle marker instead of a blended heatmap.
 
 Run locally:
-    cd webapp
-    pip install -r requirements.txt -r ../requirements.txt
-    python app.py
+    pip install -r ../requirements.txt
+    py -3.14 app.py
     -> http://127.0.0.1:5000
 """
 
@@ -76,7 +69,7 @@ def get_earth_quake_estimates(horizon_day):
     """Slider value (1-7, "days ahead") -> the exact string the reference
     app's template expects: a comma-separated run of
     `new google.maps.LatLng(lat,lon),` literals, injected raw into
-    getPoints()'s array and consumed by google.maps.visualization.HeatmapLayer.
+    getPoints()'s array, one circle marker per point.
 
     A cell is included when its calibrated probability is at least
     ALERT_PROB_GAIN x the mean over all active cells at this horizon (see

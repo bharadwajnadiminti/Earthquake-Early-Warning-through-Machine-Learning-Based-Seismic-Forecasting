@@ -93,7 +93,7 @@ def test_build_page_get_renders_default_slider_position(flask_client):
     resp = flask_client.get("/")
     assert resp.status_code == 200
     assert b"Earthquake Forecaster" in resp.data
-    assert b"google.maps.visualization.HeatmapLayer" in resp.data
+    assert b"google.maps.SymbolPath.CIRCLE" in resp.data
     assert b"function getPoints()" in resp.data
 
 
