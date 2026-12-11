@@ -1,0 +1,74 @@
+## 1.1	Background
+
+The outer shell of the Earth is broken into a number of tectonic plates that move slowly against one another, usually by a few centimetres a year. Along their boundaries the plates do not slide smoothly. Friction holds the edges together while stress keeps building up in the surrounding rock, and when that stress finally exceeds the strength of the fault, the rock slips suddenly. The energy stored over years or centuries is released in seconds as seismic waves that travel through the crust. The shaking these waves produce at the surface is what we experience as an earthquake.
+
+Most earthquakes are too small to be felt by anyone. The ones that cause damage are far less common, but they are not as rare as one might think. Going by long-term averages published by the United States Geological Survey (USGS), the world sees about fifteen earthquakes of magnitude 7 to 7.9 and roughly one of magnitude 8 or above every year, along with more than a thousand in the magnitude 5 range (USGS, n.d.). The catalogue used in this project shows the same picture. Between January 2025 and October 2026 it records 28 earthquakes of magnitude 7 or larger and 260 of magnitude 6 or larger.
+
+Two of these events happened while the project was being carried out, and both are useful reminders of why this problem matters. On 28 March 2025 a magnitude 7.7 earthquake struck near Mandalay in Myanmar. It caused widespread loss of life and destruction in central Myanmar, and the shaking was strong enough to bring down a high-rise building under construction in Bangkok, more than a thousand kilometres away. Four months later, on 29 July 2025, a magnitude 8.8 earthquake occurred off the Kamchatka Peninsula in Russia. It led to tsunami warnings across the Pacific and was followed by a long and intense aftershock sequence. That sequence shows up clearly in the catalogue as the sharp rise in magnitude 4.5+ events in July and August 2025 (Figure 1).
+
+[FIGURE presentation/assets/fig_events_per_month.png | Monthly number of earthquakes in the USGS catalogue, January 2025 to October 2026, for all magnitudes (top) and for magnitude 4.5 and above (bottom)]
+
+Magnitude is only part of what decides how much harm an earthquake does. Its depth, its distance from towns and cities, the local soil and the way buildings are constructed matter just as much. Ground shaking is only the primary effect. Surface rupture, landslides, liquefaction of loose saturated soil and, for undersea events, tsunamis can cause as much damage as the shaking itself. India has its own painful experience of this. The 2001 Bhuj earthquake in Gujarat killed around 20,000 people, and a large part of the country, particularly the Himalayan belt and the North-East, lies in the higher zones of the national seismic zoning map.
+
+## 1.2	Earthquake Prediction and Earthquake Forecasting
+
+Before going further, it is worth being clear about what can and cannot be done with present knowledge. Earthquake prediction, in the strict sense, means stating the time, place and magnitude of a future earthquake precisely enough for people to act on it, for example "an earthquake of magnitude 6.5 will strike this district next Tuesday". In spite of more than a century of effort, no method has been shown to do this reliably, and the scientific community generally regards such deterministic prediction as out of reach for now (Jordan et al., 2011).
+
+Earthquake forecasting asks a more modest question. Instead of a yes-or-no statement, it gives the probability that an earthquake above a chosen magnitude will occur in a given region within a given time window. This is possible because earthquakes are not independent of each other. They cluster in space and time. A large earthquake is followed by aftershocks whose rate falls off with time in a predictable way (Omori's law), regions that have been active recently tend to stay active, and the number of earthquakes decreases with magnitude in a regular, log-linear manner (the Gutenberg–Richter relation). Statistical models built on these regularities, most notably the Epidemic-Type Aftershock Sequence (ETAS) model (Ogata, 1988), are now used by several national agencies for short-term operational forecasting.
+
+This project works entirely within the forecasting framework. The system does not claim to tell when the next large earthquake will happen. What it does is estimate, for each seismically active region of the world, how likely it is that an earthquake of magnitude 4.5 or more will occur there within the next one to seven days.
+
+The phrase "early warning" in the title also needs some explanation. Earthquake early warning systems such as ShakeAlert in the United States detect an earthquake that has already begun and send out an alert a few seconds before strong shaking reaches nearby areas. The warning produced in this project is of a different kind. It is a days-ahead indication that the risk in a particular region is higher than usual, the sort of information that could help disaster management authorities decide where to stay alert and where to keep resources ready.
+
+## 1.3	Problem Statement
+
+Agencies such as the USGS publish a catalogue of recorded earthquakes that is updated within minutes of each event and is freely available to anyone. The data is open and plentiful, but it is a record of what has already happened. Turning it into a forward-looking, region-by-region estimate of risk normally requires specialised statistical seismology models, and these are run mainly for a handful of well-instrumented regions such as California, Italy, Japan and New Zealand. For most of the world there is no simple, automated way to see, on any given day, where moderate to large earthquakes are more likely in the coming week.
+
+The problem addressed in this project can therefore be stated as follows. Given the global earthquake catalogue up to the present day, estimate for every active 1° × 1° region the probability that at least one earthquake of magnitude 4.5 or greater will occur in that region within the next h days, for each h from 1 to 7, and present these estimates in a form that is easy to read and act on.
+
+Three things make this harder than an ordinary classification exercise. First, the event of interest is rare. On a typical day only about one active cell in ninety records a magnitude 4.5+ earthquake within the next 24 hours (1.09 per cent), and about one in twenty within the next seven days (4.86 per cent). Second, the data is a time series, so a careless random split between training and test data lets information from the future leak into training and produces scores that look far better than they really are. Third, a model can achieve an impressive ROC-AUC simply by learning which parts of the world are always active. To show genuine forecasting skill, a model has to be compared with simple reference forecasts, including the ETAS-type approach that seismologists already use.
+
+## 1.4	Motivation
+
+The motivation for this work is partly practical and partly academic. On the practical side, even a coarse, probabilistic warning has value. If the chance of a damaging earthquake in a region is several times higher than normal for the next few days, that is useful information for emergency planners, and the cost of being on alert is small compared with the cost of being caught unprepared.
+
+On the academic side, earthquake forecasting is a demanding test of sound data science practice. The positive class is rare, the observations are ordered in time, and what is needed is a well-calibrated probability rather than a hard label. A number of published studies report very high accuracy for machine learning based earthquake prediction, but reviews of this literature have found that many such results do not hold up under careful evaluation, often because of data leakage or weak baselines (Mignan & Broccardo, 2020). An important aim of this project was therefore to build a pipeline in which the evaluation is honest, with chronological splits, calibrated probabilities and comparison against established baselines, so that the reported numbers actually mean what they appear to mean.
+
+## 1.5	Objectives of the Study
+
+The specific objectives of the project are:
+
+(i)	To build an automated pipeline that downloads the global USGS earthquake catalogue and keeps it up to date.
+(ii)	To clean the catalogue and convert it into a spatio-temporal dataset on a 1° × 1° grid, with a target that records whether an earthquake of magnitude 4.5 or more occurs in a cell within the next 1 to 7 days.
+(iii)	To engineer features grounded in seismology, including recent event counts, released seismic energy, Gutenberg–Richter b-values, Omori-type aftershock decay and activity in neighbouring cells.
+(iv)	To train and compare the models proposed at the start of the project (AdaBoost with Decision Trees, AdaBoost with Random Forest, and XGBoost), together with LightGBM and five neural network architectures (MLP, 1D‑CNN, GRU, LSTM and Bi‑LSTM).
+(v)	To evaluate all models on a held-out future period using both ranking and calibration metrics, and to measure their skill against reference forecasts, including a simplified ETAS model.
+(vi)	To present the forecasts through a web-based dashboard that shows a global risk map and lets the user step through each of the next seven days.
+
+## 1.6	Scope of the Study
+
+The study uses the USGS Comprehensive Earthquake Catalogue (ComCat) for the whole globe, covering the period from 1 January 2025 to 21 October 2026. A longer history was considered, but this period already contains more than 14,000 earthquakes of magnitude 4.5 and above, which was judged sufficient for training, and it kept data processing within the limits of the laptop used for the work (8 GB of RAM). The main characteristics of the data are summarised in Table 1.
+
+[TABLE Summary of the earthquake catalogue used in this study]
+Item | Details
+Data source | USGS ComCat, accessed through the FDSN event web service
+Spatial coverage | Global
+Time period | 1 January 2025 to 21 October 2026
+Events downloaded | 246,473
+Events after cleaning | 246,453
+Magnitude range | −2.17 to 8.8
+Events with magnitude ≥ 4.5 | 14,634
+Events with magnitude ≥ 7.0 | 28
+Grid cells with at least one event | 4,689 (1° × 1° cells)
+Active cells modelled | 383 (containing 89.95% of all events)
+[/TABLE]
+
+Modelling is restricted to "active" cells, that is, cells with at least 50 recorded events. Only 383 of the 4,689 cells that recorded any earthquake meet this condition, but together they contain almost 90 per cent of all events in the catalogue. The target threshold of magnitude 4.5 was chosen for two reasons. It is a commonly used cut-off for earthquakes that are widely felt and can cause damage, and above this level the global catalogue is reasonably complete. The magnitude distribution in Figure 2 shows why the second reason matters. The second peak just above magnitude 4 comes from the global network: outside densely instrumented regions, earthquakes are routinely catalogued only from about magnitude 4 upwards.
+
+[FIGURE presentation/assets/fig_magnitude_distribution.png | Magnitude distribution of the cleaned catalogue on a logarithmic scale; events at or above the target threshold of magnitude 4.5 are shown in orange]
+
+The output of the system is a probability for each cell and each of the next seven days. It does not give a point prediction of the time or magnitude of an individual earthquake. Where the dashboard shows a magnitude, it is a scenario value derived from the Gutenberg–Richter relation for that cell, not a prediction. The work relies on catalogue data alone. Seismic waveform data from IRIS, which was listed as a possible source in the original proposal, was not used.
+
+## 1.7	Organisation of the Report
+
+The rest of this report is organised as follows. Chapter 2 reviews the relevant literature on statistical seismology and on machine learning approaches to earthquake forecasting, and identifies the gap this project addresses. Chapter 3 describes the data, the cleaning steps, the spatial grid, the definition of the target and the features. Chapter 4 explains the models, the training procedure, the hyperparameter search and the calibration of predicted probabilities. Chapter 5 presents and discusses the results, including the comparison with baseline forecasts and ETAS, a rolling backtest and the forecast dashboard. Chapter 6 concludes the report and discusses the limitations of the work and directions for future research. The references and an annexure with supporting material follow at the end.
