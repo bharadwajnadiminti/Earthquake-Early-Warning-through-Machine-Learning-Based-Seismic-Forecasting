@@ -36,26 +36,27 @@ Run locally:
     -> http://127.0.0.1:5000
 """
 
-from datetime import datetime, timedelta
 from pathlib import Path
 
-import pandas as pd
 from flask import Flask, render_template, request
 
 import inference
 
 app = Flask(__name__)
 
-# Which cells go on the map. The reference app's fixed cutoff (p > 0.3) was
-# tuned to UNCALIBRATED scores, which overstated the event rate ~6x; the
-# models' outputs are now calibrated probabilities (stage 04/05), so at
-# horizon 1 no cell comes near 0.3 even when one is clearly elevated.
-# A fixed number cannot fit every horizon anyway - the base rate itself
-# rises ~6x from day 1 to day 7. So a cell is shown when its probability is
-# at least ALERT_PROB_GAIN times the average active cell's probability at the
-# same horizon (a "probability gain" over the average, the usual way
-# earthquake forecasts express elevated risk).
-ALERT_PROB_GAIN = 2.0
+# Which cells go on the map, and how. Every active cell whose calibrated
+# probability is at least SHOW_PROB_MIN is drawn, sized by that probability
+# on one fixed scale shared by all 7 horizons and coloured by magnitude band
+# (static/js/risk-scale.js, whose PROB_MIN must equal this). The reference
+# app's cutoff (p > 0.3) was tuned to uncalibrated scores; on calibrated
+# probabilities almost no cell reaches it at horizon 1.
+# An earlier version showed cells at >= 2x the average cell's probability
+# for the selected horizon, as identical red dots. That cutoff rose with the
+# base rate (~6x from day 1 to day 7), so about the same 70 cells passed it
+# at every slider position and the map looked the same for all 7 days,
+# although the forecast itself changes a lot. A fixed cutoff and a fixed
+# size scale make that change visible.
+SHOW_PROB_MIN = 0.02
 
 # The reference app had its Google Maps API key written into the page source.
 # This repo is public, so the key lives in an untracked local file instead
@@ -66,45 +67,49 @@ GOOGLE_MAPS_KEY = _KEY_FILE.read_text(encoding="utf-8").strip() if _KEY_FILE.exi
 
 
 def get_earth_quake_estimates(horizon_day):
-    """Slider value (1-7, "days ahead") -> the exact string the reference
-    app's template expects: a comma-separated run of
-    `new google.maps.LatLng(lat,lon),` literals, injected raw into
-    getPoints()'s array, one circle marker per point.
+    """Slider value (1-7, "days ahead") -> a comma-separated run of
+    `{location: new google.maps.LatLng(lat,lon), p: 0.1234, ml: 4.8, m: 5.6},`
+    literals, injected raw into the template's getPoints() array, one circle
+    marker per point: sized by p (probability), coloured by m.
+
+    ml / m are inference.py's Gutenberg-Richter readouts for the cell
+    (mag_likely / mag_severe): the magnitude an M4.5+ quake there would
+    most likely have, and the one it has a 1-in-10 chance of reaching. They
+    are not predicted by the model and do not depend on the horizon.
 
     A cell is included when its calibrated probability is at least
-    ALERT_PROB_GAIN x the mean over all active cells at this horizon (see
-    the constant's comment)."""
+    SHOW_PROB_MIN (see the constant's comment)."""
     day_df, asof_date, horizon_end_date = inference.get_forecast(horizon_day=horizon_day)
 
     col = f"proba_{inference.BEST_MODEL_KEY}"
-    probs = pd.to_numeric(day_df[col], errors="coerce").dropna()
-    threshold = ALERT_PROB_GAIN * probs.mean() if len(probs) else float("inf")
-    lat_lng_string = ''
+    points = ''
     for row in day_df.to_dict(orient="records"):
         p = row.get(col)
-        if p is not None and p >= threshold:
-            lat_lng_string += f"new google.maps.LatLng({row['cell_lat']},{row['cell_lon']}),"
-    return lat_lng_string, asof_date, horizon_end_date
+        if p is not None and p >= SHOW_PROB_MIN:
+            points += (f"{{location: new google.maps.LatLng({row['cell_lat']},{row['cell_lon']}), "
+                       f"p: {p:.4f}, ml: {row['mag_likely']:.1f}, m: {row['mag_severe']:.1f}}},")
+    return points, asof_date, horizon_end_date
 
 
 @app.route("/", methods=['POST', 'GET'])
 def build_page():
     horizon_int = int(request.form.get('slider_date_horizon', 1)) if request.method == 'POST' else 1
-    # The slider's own range starts at 0 ("today"), which has no forecast
-    # window at all - the reference app rendered a blank map there. Clamp into
-    # the model's real 1..7 horizons instead so no slider position is dead.
+    # The reference app's slider started at 0 ("today"), which has no
+    # forecast window at all. Clamp into the model's real 1..7 horizons so
+    # no value is dead (the slider itself now starts at 1).
     horizon_day = max(1, min(horizon_int, inference.FORECAST_HORIZON_DAYS))
-    earthquake_horizon, _, _ = get_earth_quake_estimates(horizon_day)
+    earthquake_horizon, asof_date, horizon_end_date = get_earth_quake_estimates(horizon_day)
 
-    # Label the slider off the wall clock, exactly as the reference did, so the
-    # date shown matches what the slider's own oninput handler computes.
-    horizon_date = datetime.today() + timedelta(days=horizon_int)
-
+    # Dates come from the forecast itself (the last day in the catalog), not
+    # the wall clock: the reference labelled the slider "today + N", which is
+    # wrong whenever the catalog has not been refreshed today.
     return render_template(
         'index.html',
-        date_horizon=horizon_date.strftime('%m/%d/%Y'),
+        date_horizon=horizon_end_date.strftime('%d %b %Y'),
+        asof_date=asof_date.strftime('%Y-%m-%d'),
+        asof_label=asof_date.strftime('%d %b %Y'),
         earthquake_horizon=earthquake_horizon,
-        current_value=horizon_int,
+        current_value=horizon_day,
         days_out_to_predict=inference.FORECAST_HORIZON_DAYS,
         google_maps_key=GOOGLE_MAPS_KEY,
     )

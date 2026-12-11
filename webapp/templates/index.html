@@ -13,7 +13,9 @@
          instead of being written in the page source. Without a key the map
          still renders, with Google's "for development purposes only"
          watermark. No `visualization` library: its HeatmapLayer has been
-         discontinued by Google, so forecast cells are drawn as circles. -->
+         discontinued by Google, so forecast cells are drawn as circles,
+         coloured and sized by probability (static/js/risk-scale.js). -->
+    <script src="{{ url_for('static', filename='js/risk-scale.js') }}"></script>
     <script async defer
         src="https://maps.googleapis.com/maps/api/js?key={{ google_maps_key }}&callback=initMap">
     </script>
@@ -44,15 +46,14 @@
         line-height: 30px;
         padding-left: 10px;
       }
-      #floating-panel {
-        background-color: #fff;
-        border: 1px solid #999;
-        left: 25%;
-        padding: 5px;
-        position: absolute;
-        top: 10px;
-        z-index: 5;
+      /* Legend sits in the bar under the map so it never hides a cell. */
+      #legend { color: #fff; font: 13px 'Roboto', sans-serif; padding: 2px 0; }
+      #legend .line {
+        display: flex; flex-wrap: wrap; align-items: center; justify-content: center;
+        gap: 4px 18px; padding: 3px 0;
       }
+      #legend .item { display: inline-flex; align-items: center; gap: 6px; }
+      #legend .dot { display: inline-block; border-radius: 50%; border: 1px solid #fff; }
     </style>
   </head>
 
@@ -82,22 +83,30 @@
           }
         });
 
-        // One fixed-size dot per elevated-risk 1-degree cell (core Maps API;
-        // the old HeatmapLayer is discontinued). A pixel-sized symbol stays
-        // visible at world zoom, where a 1-degree circle would be ~2 px.
-        getPoints().forEach(function (p) {
+        // One dot per 1-degree cell with p >= 2% (core Maps API; the old
+        // HeatmapLayer is discontinued). Size = probability, on one fixed
+        // scale for all 7 horizons, so day-to-day changes in risk show up;
+        // colour = magnitude band the quake could reach (static/js/risk-scale.js).
+        // A pixel-sized symbol stays visible at world zoom, where a 1-degree
+        // circle would be ~2 px. Riskier cells are drawn on top.
+        getPoints().forEach(function (pt) {
           new google.maps.Marker({
-            position: p, map: map,
+            position: pt.location, map: map,
+            title: (pt.p * 100).toFixed(1) + '% chance of an M4.5+ quake by {{ date_horizon }}\n' +
+                   'If one happens: most likely about M' + pt.ml.toFixed(1) +
+                   ', 1-in-10 chance of reaching M' + pt.m.toFixed(1),
+            zIndex: Math.round(pt.p * 1000),
             icon: {
-              path: google.maps.SymbolPath.CIRCLE, scale: 6,
-              fillColor: '#e34948', fillOpacity: 0.85,
+              path: google.maps.SymbolPath.CIRCLE, scale: radiusForProb(pt.p),
+              fillColor: colorForMag(pt.m), fillOpacity: 0.85,
               strokeColor: '#ffffff', strokeWeight: 1
             }
           });
         });
+        buildLegend();
       }
 
-      // Elevated-risk cells for the selected horizon (from app.py)
+      // Cells with p >= 2% for the selected horizon (from app.py)
       function getPoints() {
         return [{{earthquake_horizon}}];
       }
@@ -108,17 +117,39 @@
                 <td><p style="text-align:center">
                   <form id='submit_params' method="POST" action="{{ url_for('build_page') }}">
                     <div class="slidecontainer" style='width: 100%;'>
-                    <label><font color="white">Select future date: <span id="label_slider_value">{{date_horizon}}</span></font></label><BR>
-                    <input type="range" min="0" max="{{days_out_to_predict}}" value="{{current_value}}" name="slider_date_horizon"
+                    <label><font color="white">Forecast up to: <span id="label_slider_value">{{date_horizon}}</span>
+                      <small>(catalog data up to {{ asof_label }})</small></font></label><BR>
+                    <input type="range" min="1" max="{{days_out_to_predict}}" value="{{current_value}}" name="slider_date_horizon"
                       id="slider_date_horizon" step="1" style='width: 100%;'>
                   </div>
                 </form>
+                <div id="legend"></div>
              </td>
           </tr>
       </table>
 
 
      <script>
+        // Legend: the same size and colour scales as the map markers. Called
+        // from initMap, because getPoints() needs the Maps API to have loaded.
+        function buildLegend() {
+          var dot = function (d, color) {
+            return '<span class="dot" style="width:' + d + 'px;height:' + d + 'px;background:' + color + '"></span>';
+          };
+          var html = '<div class="line"><b>Size: chance of an M4.5+ quake by {{ date_horizon }}</b>';
+          [0.02, 0.05, 0.1, 0.2, 0.5].forEach(function (p, i, ticks) {
+            html += '<span class="item">' + dot(2 * radiusForProb(p), '#bbb') + (p * 100) + '%' +
+                    (i === ticks.length - 1 ? ' or more' : '') + '</span>';
+          });
+          html += '<span>(' + getPoints().length + ' cells at 2% or more)</span></div>';
+          html += '<div class="line"><b>Colour: magnitude it could reach (1-in-10 chance)</b>';
+          MAG_BANDS.forEach(function (b) {
+            html += '<span class="item">' + dot(14, b.color) + b.label + '</span>';
+          });
+          html += '</div>';
+          document.getElementById('legend').innerHTML = html;
+        }
+
         // Slider logic
         var slider1 = document.getElementById("slider_date_horizon");
         var output1 = document.getElementById("label_slider_value");
@@ -127,11 +158,14 @@
             document.getElementById("submit_params").submit();
           }
 
+        // Same label as app.py renders: the catalog's last day + N days (UTC,
+        // so the date can't shift with the viewer's time zone).
+        var MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
         slider1.oninput = function() {
-            var horizon_date = new Date();
-            horizon_date.setDate(horizon_date.getDate() + Math.trunc(parseInt(this.value)));
-            output1.innerHTML = (horizon_date.getMonth()+1) + "/" + horizon_date.getDate() + "/" + horizon_date.getFullYear(); //this.value;
-
+            var horizon_date = new Date('{{ asof_date }}T00:00:00Z');
+            horizon_date.setUTCDate(horizon_date.getUTCDate() + Math.trunc(parseInt(this.value)));
+            output1.innerHTML = ('0' + horizon_date.getUTCDate()).slice(-2) + ' ' +
+                MONTHS[horizon_date.getUTCMonth()] + ' ' + horizon_date.getUTCFullYear();
         }
 
      </script>

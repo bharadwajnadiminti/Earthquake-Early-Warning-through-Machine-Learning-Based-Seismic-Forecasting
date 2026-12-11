@@ -149,11 +149,12 @@ def test_compute_live_features_real_catalog_matches_warmed_cache():
     # second ~15s read of it.
     assert inference._cache["forecast_df"] is not None
     real_cells = inference._cache["forecast_df"][["cell_lat", "cell_lon"]].drop_duplicates()
-    # Same active-cell count stage 03 reported for the matrix the models were
-    # trained on (was hard-coded as 372, which went stale when the catalog
-    # was refreshed on 2026-09-28 and the count became 375).
+    # At least the active cells stage 03 reported for the matrix the models
+    # were trained on. Not equal: a cell becomes active once it has
+    # MIN_EVENTS_PER_CELL events, and the catalog only grows, so refreshing
+    # it for the dashboard (stages 01-02) can add cells but never drop one.
     report = json.loads((inference.ROOT / "outputs/03_features/03_feature_engineering_report.json").read_text())
-    assert len(real_cells) == report["n_active_cells"]
+    assert len(real_cells) >= report["n_active_cells"]
 
 
 # ---------------------------------------------------------------------------
